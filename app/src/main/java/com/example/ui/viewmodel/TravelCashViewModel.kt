@@ -1,4 +1,4 @@
-﻿package com.example.ui.viewmodel
+package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
@@ -19,6 +19,7 @@ import com.example.data.remote.NominatimService
 import com.example.data.repository.TravelCashRepository
 import com.example.domain.DebtCalculationResult
 import com.example.domain.DebtCalculator
+import com.example.domain.TripMergeHelper
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppThemeMode
 import com.example.util.CsvColumnMapping
@@ -1588,39 +1589,96 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun resolveDuplicateTrip(candidate: DuplicateTripCandidate, overwrite: Boolean) {
+        resolveDuplicateTrip(
+            candidate = candidate,
+            action = if (overwrite) DuplicateResolutionAction.OVERWRITE else DuplicateResolutionAction.SKIP
+        )
+    }
+
+    fun resolveDuplicateTrip(candidate: DuplicateTripCandidate, action: DuplicateResolutionAction) {
         viewModelScope.launch {
             val targetTripId = candidate.existing.id
-            if (overwrite) {
-                val remapped = remapTripPackage(candidate.imported, targetTripId)
+            val lang = _language.value
+            when (action) {
+                DuplicateResolutionAction.OVERWRITE -> {
+                    val remapped = remapTripPackage(candidate.imported, targetTripId)
 
-                repository.deleteCompleteTrip(targetTripId)
-                repository.insertTrip(remapped.trip)
-                repository.insertParticipants(remapped.participants)
-                repository.insertExpenses(remapped.expenses)
-                repository.insertIncomes(remapped.incomes)
+                    repository.deleteCompleteTrip(targetTripId)
+                    repository.insertTrip(remapped.trip)
+                    repository.insertParticipants(remapped.participants)
+                    repository.insertExpenses(remapped.expenses)
+                    repository.insertIncomes(remapped.incomes)
 
-                val lang = _language.value
-                val overwrittenMsg = when (lang) {
-                    AppLanguage.ES -> "Viaje \"${remapped.trip.title}\" sobreescrito"
-                    AppLanguage.EN -> "Trip \"${remapped.trip.title}\" overwritten"
-                    AppLanguage.FR -> "Voyage « ${remapped.trip.title} » écrasé"
-                    AppLanguage.IT -> "Viaggio \"${remapped.trip.title}\" sovrascritto"
-                    AppLanguage.ZH -> "行程 \"${remapped.trip.title}\" 已覆盖"
-                    AppLanguage.NL -> "Reis \"${remapped.trip.title}\" overschreven"
-                    AppLanguage.DE -> "Reise „${remapped.trip.title}“ überschrieben"
-                    AppLanguage.PL -> "Podróż „${remapped.trip.title}” nadpisana"
-                    AppLanguage.PT -> "Viagem \"${remapped.trip.title}\" substituída"
+                    val overwrittenMsg = when (lang) {
+                        AppLanguage.ES -> "Viaje \"${remapped.trip.title}\" sustituido"
+                        AppLanguage.EN -> "Trip \"${remapped.trip.title}\" overwritten"
+                        AppLanguage.FR -> "Voyage « ${remapped.trip.title} » remplacé"
+                        AppLanguage.IT -> "Viaggio \"${remapped.trip.title}\" sostituito"
+                        AppLanguage.ZH -> "行程 \"${remapped.trip.title}\" 已替换"
+                        AppLanguage.NL -> "Reis \"${remapped.trip.title}\" vervangen"
+                        AppLanguage.DE -> "Reise „${remapped.trip.title}“ ersetzt"
+                        AppLanguage.PL -> "Podróż „${remapped.trip.title}” zastąpiona"
+                        AppLanguage.PT -> "Viagem \"${remapped.trip.title}\" substituída"
+                    }
+                    showToast(overwrittenMsg)
                 }
-                showToast(overwrittenMsg)
+
+                DuplicateResolutionAction.MERGE_MISSING -> {
+                    val allParts = repository.getAllParticipantsOnce().filter { it.tripId == targetTripId }
+                    val allExps = repository.getAllExpensesOnce().filter { it.tripId == targetTripId }
+                    val allIncs = repository.getAllIncomesOnce().filter { it.tripId == targetTripId }
+
+                    val delta = TripMergeHelper.mergeMissingTripData(
+                        existingTrip = candidate.existing,
+                        existingParticipants = allParts,
+                        existingExpenses = allExps,
+                        existingIncomes = allIncs,
+                        importedPackage = candidate.imported
+                    )
+
+                    delta.updatedTrip?.let { repository.updateTrip(it) }
+                    delta.updatedParticipants.forEach { repository.updateParticipant(it) }
+                    if (delta.newParticipants.isNotEmpty()) {
+                        repository.insertParticipants(delta.newParticipants)
+                    }
+                    if (delta.newExpenses.isNotEmpty()) {
+                        repository.insertExpenses(delta.newExpenses)
+                    }
+                    if (delta.newIncomes.isNotEmpty()) {
+                        repository.insertIncomes(delta.newIncomes)
+                    }
+
+                    val added = delta.totalAddedItems
+                    val mergedMsg = when (lang) {
+                        AppLanguage.ES -> if (added > 0) "Viaje \"${candidate.existing.title}\" actualizado (+$added elementos nuevos)" else "Viaje \"${candidate.existing.title}\" ya estaba al día"
+                        AppLanguage.EN -> if (added > 0) "Trip \"${candidate.existing.title}\" updated (+$added missing items)" else "Trip \"${candidate.existing.title}\" was already up to date"
+                        AppLanguage.FR -> if (added > 0) "Voyage « ${candidate.existing.title} » mis à jour (+$added éléments)" else "Voyage « ${candidate.existing.title} » déjà à jour"
+                        AppLanguage.IT -> if (added > 0) "Viaggio \"${candidate.existing.title}\" aggiornato (+$added elementi)" else "Viaggio \"${candidate.existing.title}\" già aggiornato"
+                        AppLanguage.ZH -> if (added > 0) "行程 \"${candidate.existing.title}\" 已更新（新增 $added 项）" else "行程 \"${candidate.existing.title}\" 已是最新"
+                        AppLanguage.NL -> if (added > 0) "Reis \"${candidate.existing.title}\" bijgewerkt (+$added ontbrekende items)" else "Reis \"${candidate.existing.title}\" was al bijgewerkt"
+                        AppLanguage.DE -> if (added > 0) "Reise „${candidate.existing.title}“ aktualisiert (+$added fehlende Einträge)" else "Reise „${candidate.existing.title}“ war bereits aktuell"
+                        AppLanguage.PL -> if (added > 0) "Podróż „${candidate.existing.title}” zaktualizowana (+$added brakujących elementów)" else "Podróż „${candidate.existing.title}” była już aktualna"
+                        AppLanguage.PT -> if (added > 0) "Viagem \"${candidate.existing.title}\" atualizada (+$added itens em falta)" else "Viagem \"${candidate.existing.title}\" já estava atualizada"
+                    }
+                    showToast(mergedMsg)
+                }
+
+                DuplicateResolutionAction.SKIP -> Unit
             }
 
             _pendingDuplicates.value = _pendingDuplicates.value.drop(1)
-            if (_pendingDuplicates.value.isEmpty()) {
-                val texts = UiTexts.get(_language.value)
+            if (_pendingDuplicates.value.isEmpty() && action != DuplicateResolutionAction.MERGE_MISSING && action != DuplicateResolutionAction.OVERWRITE) {
+                val texts = UiTexts.get(lang)
                 showToast(texts.toastImportSuccess)
             }
         }
     }
+}
+
+enum class DuplicateResolutionAction {
+    OVERWRITE,
+    MERGE_MISSING,
+    SKIP
 }
 
 data class DuplicateTripCandidate(

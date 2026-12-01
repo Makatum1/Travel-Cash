@@ -108,6 +108,7 @@ import com.example.ui.theme.CoralRed
 import com.example.ui.theme.TravelBlue
 import com.example.ui.theme.TravelBlueLight
 import com.example.ui.theme.TravelCashTheme
+import com.example.ui.viewmodel.DuplicateResolutionAction
 import com.example.ui.viewmodel.MainTab
 import com.example.ui.viewmodel.TravelCashViewModel
 import com.example.util.CloudBackupNotFoundException
@@ -1656,19 +1657,41 @@ fun TravelCashApp(
     if (pendingDuplicateCandidate != null) {
         val candidate = pendingDuplicateCandidate!!
         val dupMsg = when (language) {
-            AppLanguage.ES -> "El viaje \"${candidate.existing.title}\" ya existe. ¿Quieres sobreescribirlo?"
-            AppLanguage.EN -> "The trip \"${candidate.existing.title}\" already exists. Do you want to overwrite it?"
-            AppLanguage.FR -> "Le voyage « ${candidate.existing.title} » existe déjà. Voulez-vous l'écraser ?"
-            AppLanguage.IT -> "Il viaggio \"${candidate.existing.title}\" esiste già. Vuoi sovrascriverlo?"
-            AppLanguage.ZH -> "行程 \"${candidate.existing.title}\" 已存在。是否要覆盖？"
-            AppLanguage.NL -> "De reis \"${candidate.existing.title}\" bestaat al. Wil je deze overschrijven?"
-            AppLanguage.DE -> "Die Reise „${candidate.existing.title}“ existiert bereits. Möchten Sie sie überschreiben?"
-            AppLanguage.PL -> "Podróż „${candidate.existing.title}” już istnieje. Czy chcesz ją nadpisać?"
-            AppLanguage.PT -> "A viagem \"${candidate.existing.title}\" já existe. Deseja substituí-la?"
+            AppLanguage.ES -> "El viaje \"${candidate.existing.title}\" ya existe. ¿Quieres actualizarlo solo con los datos que falten (sin perder nada nuevo) o sustituirlo por completo?"
+            AppLanguage.EN -> "The trip \"${candidate.existing.title}\" already exists. Do you want to update it with missing data only (without losing new items) or overwrite it completely?"
+            AppLanguage.FR -> "Le voyage « ${candidate.existing.title} » existe déjà. Voulez-vous le mettre à jour avec les données manquantes (sans rien perdre) ou le remplacer ?"
+            AppLanguage.IT -> "Il viaggio \"${candidate.existing.title}\" esiste già. Vuoi aggiornarlo solo con i dati mancanti (senza perdere novità) o sostituirlo?"
+            AppLanguage.ZH -> "行程 \"${candidate.existing.title}\" 已存在。您想仅补充缺失数据（不丢失新内容），还是完全替换？"
+            AppLanguage.NL -> "De reis \"${candidate.existing.title}\" bestaat al. Wil je deze bijwerken met ontbrekende gegevens (zonder nieuwe items te verliezen) of volledig vervangen?"
+            AppLanguage.DE -> "Die Reise „${candidate.existing.title}“ existiert bereits. Möchten Sie sie nur mit fehlenden Daten aktualisieren (ohne Neues zu verlieren) oder vollständig ersetzen?"
+            AppLanguage.PL -> "Podróż „${candidate.existing.title}” już istnieje. Czy chcesz zaktualizować ją o brakujące dane (bez utraty nowych), czy zastąpić w całości?"
+            AppLanguage.PT -> "A viagem \"${candidate.existing.title}\" já existe. Deseja atualizá-la apenas com os dados em falta (sem perder novidades) ou substituí-la?"
+        }
+        val mergeMissingLabel = when (language) {
+            AppLanguage.ES -> "Actualizar (datos que falten)"
+            AppLanguage.EN -> "Update (missing data)"
+            AppLanguage.FR -> "Mettre à jour (manquants)"
+            AppLanguage.IT -> "Aggiorna (dati mancanti)"
+            AppLanguage.ZH -> "仅补充缺失数据"
+            AppLanguage.NL -> "Bijwerken (ontbrekend)"
+            AppLanguage.DE -> "Aktualisieren (Fehlendes)"
+            AppLanguage.PL -> "Aktualizuj (brakujące)"
+            AppLanguage.PT -> "Atualizar (em falta)"
+        }
+        val replaceAllLabel = when (language) {
+            AppLanguage.ES -> "Sustituir completo"
+            AppLanguage.EN -> "Replace completely"
+            AppLanguage.FR -> "Remplacer tout"
+            AppLanguage.IT -> "Sostituisci tutto"
+            AppLanguage.ZH -> "完全替换"
+            AppLanguage.NL -> "Volledig vervangen"
+            AppLanguage.DE -> "Vollständig ersetzen"
+            AppLanguage.PL -> "Zastąp całkowicie"
+            AppLanguage.PT -> "Substituir tudo"
         }
         AlertDialog(
             onDismissRequest = {
-                viewModel.resolveDuplicateTrip(candidate, overwrite = false)
+                viewModel.resolveDuplicateTrip(candidate, DuplicateResolutionAction.SKIP)
             },
             title = {
                 Text(
@@ -1677,22 +1700,34 @@ fun TravelCashApp(
                 )
             },
             text = {
-                Text(text = dupMsg)
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.resolveDuplicateTrip(candidate, overwrite = true)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = TravelBlue)
-                ) {
-                    Text(texts.overwriteBtn)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = dupMsg)
+                    Button(
+                        onClick = {
+                            viewModel.resolveDuplicateTrip(candidate, DuplicateResolutionAction.MERGE_MISSING)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TravelBlue),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(mergeMissingLabel, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.resolveDuplicateTrip(candidate, DuplicateResolutionAction.OVERWRITE)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(replaceAllLabel, color = CoralRed, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             },
+            confirmButton = {},
             dismissButton = {
-                OutlinedButton(
+                TextButton(
                     onClick = {
-                        viewModel.resolveDuplicateTrip(candidate, overwrite = false)
+                        viewModel.resolveDuplicateTrip(candidate, DuplicateResolutionAction.SKIP)
                     }
                 ) {
                     Text(texts.skipBtn)
