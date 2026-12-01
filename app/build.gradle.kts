@@ -201,6 +201,7 @@ dependencies {
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
+  implementation(libs.play.services.auth)
   implementation(libs.osmdroid.android)
   // implementation(libs.maps.compose)
   // implementation(libs.play.services.maps)

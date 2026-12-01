@@ -27,9 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Brightness4
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SettingsSuggest
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,12 +50,15 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +95,10 @@ fun SettingsTabScreen(
     onReminderNotificationsChange: (Boolean) -> Unit,
     onReminderTimeChange: (Int, Int) -> Unit = { _, _ -> },
     onExportZipClick: (TripEntity?) -> Unit,
-    onImportZipClick: () -> Unit
+    onImportZipClick: () -> Unit,
+    onExportCloudBackupClick: () -> Unit = {},
+    onImportCloudBackupClick: () -> Unit = {},
+    isCloudSyncInProgress: Boolean = false
 ) {
     val context = LocalContext.current
     val texts = UiTexts.get(language)
@@ -153,6 +163,31 @@ fun SettingsTabScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     var exportMenuExpanded by remember { mutableStateOf(false) }
+                    var showImportSourceDialog by remember { mutableStateOf(false) }
+
+                    val cloudExportOptionLabel = when (language) {
+                        AppLanguage.ES -> "En la nube (Todos los viajes)"
+                        AppLanguage.EN -> "In the cloud (All trips)"
+                        AppLanguage.FR -> "Dans le cloud (Tous les voyages)"
+                        AppLanguage.IT -> "Nel cloud (Tutti i viaggi)"
+                        AppLanguage.ZH -> "云端备份（全部行程）"
+                        AppLanguage.NL -> "In de cloud (Alle reizen)"
+                        AppLanguage.DE -> "In der Cloud (Alle Reisen)"
+                        AppLanguage.PL -> "W chmurze (Wszystkie podróże)"
+                        AppLanguage.PT -> "Na nuvem (Todas as viagens)"
+                    }
+
+                    val cloudSyncLabel = when (language) {
+                        AppLanguage.ES -> "Sincronizando con Google Drive (carpeta TravelCash)..."
+                        AppLanguage.EN -> "Syncing with Google Drive (TravelCash folder)..."
+                        AppLanguage.FR -> "Synchronisation avec Google Drive (dossier TravelCash)..."
+                        AppLanguage.IT -> "Sincronizzazione con Google Drive (cartella TravelCash)..."
+                        AppLanguage.ZH -> "正在与 Google Drive（TravelCash 文件夹）同步..."
+                        AppLanguage.NL -> "Synchroniseren met Google Drive (map TravelCash)..."
+                        AppLanguage.DE -> "Synchronisierung mit Google Drive (Ordner TravelCash)..."
+                        AppLanguage.PL -> "Synchronizacja z Dyskiem Google (folder TravelCash)..."
+                        AppLanguage.PT -> "A sincronizar com o Google Drive (pasta TravelCash)..."
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -162,6 +197,7 @@ fun SettingsTabScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             Button(
                                 onClick = { exportMenuExpanded = true },
+                                enabled = !isCloudSyncInProgress,
                                 colors = ButtonDefaults.buttonColors(containerColor = TravelBlue),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -183,11 +219,32 @@ fun SettingsTabScreen(
                                 onDismissRequest = { exportMenuExpanded = false }
                             ) {
                                 DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudUpload,
+                                            contentDescription = null,
+                                            tint = TravelBlue
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = cloudExportOptionLabel,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TravelBlue
+                                        )
+                                    },
+                                    onClick = {
+                                        exportMenuExpanded = false
+                                        onExportCloudBackupClick()
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
                                     text = {
                                         Text(
                                             text = texts.allTripsOption,
                                             fontWeight = FontWeight.Bold,
-                                            color = TravelBlue
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     },
                                     onClick = {
@@ -215,9 +272,10 @@ fun SettingsTabScreen(
                             }
                         }
 
-                        // Botón 2: Importar (directo sin dropdown)
+                        // Botón 2: Importar (abre diálogo: En la nube o Archivo local)
                         Button(
-                            onClick = onImportZipClick,
+                            onClick = { showImportSourceDialog = true },
+                            enabled = !isCloudSyncInProgress,
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreenDark),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -231,6 +289,116 @@ fun SettingsTabScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    if (isCloudSyncInProgress) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = TravelBlue
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = cloudSyncLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TravelBlue
+                        )
+                    }
+
+                    if (showImportSourceDialog) {
+                        val importTitle = when (language) {
+                            AppLanguage.ES -> "Importar copia de seguridad"
+                            AppLanguage.EN -> "Import backup"
+                            AppLanguage.FR -> "Importer une sauvegarde"
+                            AppLanguage.IT -> "Importa backup"
+                            AppLanguage.ZH -> "导入备份"
+                            AppLanguage.NL -> "Back-up importeren"
+                            AppLanguage.DE -> "Sicherung importieren"
+                            AppLanguage.PL -> "Importuj kopię zapasową"
+                            AppLanguage.PT -> "Importar cópia de segurança"
+                        }
+                        val importDesc = when (language) {
+                            AppLanguage.ES -> "Elige desde dónde quieres restaurar tus viajes:"
+                            AppLanguage.EN -> "Choose where you want to restore your trips from:"
+                            AppLanguage.FR -> "Choisissez d'où restaurer vos voyages :"
+                            AppLanguage.IT -> "Scegli da dove ripristinare i tuoi viaggi:"
+                            AppLanguage.ZH -> "选择恢复行程的来源："
+                            AppLanguage.NL -> "Kies waarvandaan je je reizen wilt herstellen:"
+                            AppLanguage.DE -> "Wählen Sie, woher Sie Ihre Reisen wiederherstellen möchten:"
+                            AppLanguage.PL -> "Wybierz źródło przywracania podróży:"
+                            AppLanguage.PT -> "Escolha de onde pretende restaurar as suas viagens:"
+                        }
+                        val importCloudLabel = when (language) {
+                            AppLanguage.ES -> "En la nube (Google Drive)"
+                            AppLanguage.EN -> "In the cloud (Google Drive)"
+                            AppLanguage.FR -> "Dans le cloud (Google Drive)"
+                            AppLanguage.IT -> "Nel cloud (Google Drive)"
+                            AppLanguage.ZH -> "云端（Google Drive）"
+                            AppLanguage.NL -> "In de cloud (Google Drive)"
+                            AppLanguage.DE -> "In der Cloud (Google Drive)"
+                            AppLanguage.PL -> "W chmurze (Dysk Google)"
+                            AppLanguage.PT -> "Na nuvem (Google Drive)"
+                        }
+                        val importLocalLabel = when (language) {
+                            AppLanguage.ES -> "Archivo local (Dispositivo)"
+                            AppLanguage.EN -> "Local file (Device)"
+                            AppLanguage.FR -> "Fichier local (Appareil)"
+                            AppLanguage.IT -> "File locale (Dispositivo)"
+                            AppLanguage.ZH -> "本地文件（设备）"
+                            AppLanguage.NL -> "Lokaal bestand (Apparaat)"
+                            AppLanguage.DE -> "Lokale Datei (Gerät)"
+                            AppLanguage.PL -> "Plik lokalny (Urządzenie)"
+                            AppLanguage.PT -> "Ficheiro local (Dispositivo)"
+                        }
+
+                        AlertDialog(
+                            onDismissRequest = { showImportSourceDialog = false },
+                            title = {
+                                Text(
+                                    text = importTitle,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = importDesc,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Button(
+                                        onClick = {
+                                            showImportSourceDialog = false
+                                            onImportCloudBackupClick()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TravelBlue),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(importCloudLabel, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            showImportSourceDialog = false
+                                            onImportZipClick()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(importLocalLabel, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = {
+                                TextButton(onClick = { showImportSourceDialog = false }) {
+                                    Text(texts.cancel)
+                                }
+                            }
+                        )
                     }
                 }
             }

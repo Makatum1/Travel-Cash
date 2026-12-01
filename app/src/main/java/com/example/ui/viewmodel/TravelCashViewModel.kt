@@ -1409,28 +1409,12 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
         val lang = _language.value
         viewModelScope.launch {
             try {
-                val packages = withContext(Dispatchers.IO) {
-                    val bytes = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                val bytes = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
                         input.readBytes()
                     } ?: ByteArray(0)
-                    ExportImportManager.readTripsFromBytes(bytes)
                 }
-                if (packages.isEmpty()) {
-                    val noTripsMsg = when (lang) {
-                        AppLanguage.ES -> "No se encontraron viajes válidos en el archivo seleccionado"
-                        AppLanguage.EN -> "No valid trips found in the selected file"
-                        AppLanguage.FR -> "Aucun voyage valide trouvé dans le fichier sélectionné"
-                        AppLanguage.IT -> "Nessun viaggio valido trovato nel file selezionato"
-                        AppLanguage.ZH -> "所选文件中未找到有效的行程数据"
-                        AppLanguage.NL -> "Geen geldige reizen gevonden in het geselecteerde bestand"
-                        AppLanguage.DE -> "Keine gültigen Reisen in der ausgewählten Datei gefunden"
-                        AppLanguage.PL -> "Nie znaleziono prawidłowych podróży w wybranym pliku"
-                        AppLanguage.PT -> "Não foram encontradas viagens válidas no ficheiro selecionado"
-                    }
-                    showToast(noTripsMsg, isError = true)
-                } else {
-                    processZipImport(packages)
-                }
+                importTripsFromBytesInternal(bytes, lang)
             } catch (e: Exception) {
                 val readErrMsg = when (lang) {
                     AppLanguage.ES -> "Error al leer el archivo a importar"
@@ -1445,6 +1429,50 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 showToast(readErrMsg, isError = true)
             }
+        }
+    }
+
+    fun importTripsFromBytes(bytes: ByteArray) {
+        val lang = _language.value
+        viewModelScope.launch {
+            try {
+                importTripsFromBytesInternal(bytes, lang)
+            } catch (e: Exception) {
+                val readErrMsg = when (lang) {
+                    AppLanguage.ES -> "Error al leer el archivo a importar"
+                    AppLanguage.EN -> "Error reading import file"
+                    AppLanguage.FR -> "Erreur lors de la lecture du fichier d'importation"
+                    AppLanguage.IT -> "Errore durante la lettura del file da importare"
+                    AppLanguage.ZH -> "读取导入文件时出错"
+                    AppLanguage.NL -> "Fout bij lezen van te importeren bestand"
+                    AppLanguage.DE -> "Fehler beim Lesen der Importdatei"
+                    AppLanguage.PL -> "Błąd podczas odczytu importowanego pliku"
+                    AppLanguage.PT -> "Erro ao ler o ficheiro a importar"
+                }
+                showToast(readErrMsg, isError = true)
+            }
+        }
+    }
+
+    private suspend fun importTripsFromBytesInternal(bytes: ByteArray, lang: AppLanguage) {
+        val packages = withContext(Dispatchers.IO) {
+            ExportImportManager.readTripsFromBytes(bytes)
+        }
+        if (packages.isEmpty()) {
+            val noTripsMsg = when (lang) {
+                AppLanguage.ES -> "No se encontraron viajes válidos en el archivo seleccionado"
+                AppLanguage.EN -> "No valid trips found in the selected file"
+                AppLanguage.FR -> "Aucun voyage valide trouvé dans le fichier sélectionné"
+                AppLanguage.IT -> "Nessun viaggio valido trovato nel file selezionato"
+                AppLanguage.ZH -> "所选文件中未找到有效的行程数据"
+                AppLanguage.NL -> "Geen geldige reizen gevonden in het geselecteerde bestand"
+                AppLanguage.DE -> "Keine gültigen Reisen in der ausgewählten Datei gefunden"
+                AppLanguage.PL -> "Nie znaleziono prawidłowych podróży w wybranym pliku"
+                AppLanguage.PT -> "Não foram encontradas viagens válidas no ficheiro selecionado"
+            }
+            showToast(noTripsMsg, isError = true)
+        } else {
+            processZipImport(packages)
         }
     }
 

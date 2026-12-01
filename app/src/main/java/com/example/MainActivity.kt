@@ -1,6 +1,9 @@
 package com.example
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -10,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
@@ -57,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,13 +110,30 @@ import com.example.ui.theme.TravelBlueLight
 import com.example.ui.theme.TravelCashTheme
 import com.example.ui.viewmodel.MainTab
 import com.example.ui.viewmodel.TravelCashViewModel
+import com.example.util.CloudBackupNotFoundException
 import com.example.util.ExportImportManager
+import com.example.util.GoogleDriveBackupManager
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private enum class CloudBackupAction { EXPORT, IMPORT }
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -370,6 +392,175 @@ fun TravelCashApp(
     ) { uri: Uri? ->
         if (uri != null) {
             viewModel.importTripsFromUri(uri)
+        }
+    }
+
+    // Estado y flujo de copia de seguridad en la nube (Google Drive - carpeta independiente TravelCash)
+    val coroutineScope = rememberCoroutineScope()
+    var isCloudSyncInProgress by remember { mutableStateOf(false) }
+    var pendingCloudAction by remember { mutableStateOf<CloudBackupAction?>(null) }
+
+    fun executeCloudActionWithToken(action: CloudBackupAction, accessToken: String) {
+        coroutineScope.launch {
+            isCloudSyncInProgress = true
+            try {
+                when (action) {
+                    CloudBackupAction.EXPORT -> {
+                        val zipBytes = withContext(Dispatchers.IO) {
+                            ByteArrayOutputStream().use { baos ->
+                                ExportImportManager.writeTripsToZip(
+                                    outputStream = baos,
+                                    tripsToExport = uiState.trips,
+                                    allParticipants = uiState.allParticipants,
+                                    allExpenses = uiState.allExpenses,
+                                    allIncomes = uiState.allIncomes
+                                )
+                                baos.toByteArray()
+                            }
+                        }
+                        val uploadResult = GoogleDriveBackupManager.uploadAllTripsBackupZip(accessToken, zipBytes)
+                        uploadResult.fold(
+                            onSuccess = {
+                                val okMsg = when (language) {
+                                    AppLanguage.ES -> "Copia de todos los viajes guardada en Google Drive (TravelCash)"
+                                    AppLanguage.EN -> "All trips backup saved to Google Drive (TravelCash)"
+                                    AppLanguage.FR -> "Sauvegarde de tous les voyages enregistrée sur Google Drive (TravelCash)"
+                                    AppLanguage.IT -> "Backup di tutti i viaggi salvato su Google Drive (TravelCash)"
+                                    AppLanguage.ZH -> "全部行程备份已保存至 Google Drive（TravelCash）"
+                                    AppLanguage.NL -> "Back-up van alle reizen opgeslagen in Google Drive (TravelCash)"
+                                    AppLanguage.DE -> "Sicherung aller Reisen in Google Drive (TravelCash) gespeichert"
+                                    AppLanguage.PL -> "Kopia wszystkich podróży zapisana na Dysku Google (TravelCash)"
+                                    AppLanguage.PT -> "Cópia de todas as viagens guardada no Google Drive (TravelCash)"
+                                }
+                                viewModel.showToast(okMsg)
+                            },
+                            onFailure = { err ->
+                                val errMsg = when (language) {
+                                    AppLanguage.ES -> "Error al subir copia a Google Drive: ${err.localizedMessage ?: ""}"
+                                    AppLanguage.EN -> "Error uploading backup to Google Drive: ${err.localizedMessage ?: ""}"
+                                    AppLanguage.FR -> "Erreur lors de l'envoi vers Google Drive : ${err.localizedMessage ?: ""}"
+                                    AppLanguage.IT -> "Errore durante il caricamento su Google Drive: ${err.localizedMessage ?: ""}"
+                                    AppLanguage.ZH -> "上传备份至 Google Drive 失败：${err.localizedMessage ?: ""}"
+                                    AppLanguage.NL -> "Fout bij uploaden naar Google Drive: ${err.localizedMessage ?: ""}"
+                                    AppLanguage.DE -> "Fehler beim Hochladen zu Google Drive: ${err.localizedMessage ?: ""}"
+                                    AppLanguage.PL -> "Błąd przesyłania na Dysk Google: ${err.localizedMessage ?: ""}"
+                                    AppLanguage.PT -> "Erro ao enviar cópia para o Google Drive: ${err.localizedMessage ?: ""}"
+                                }
+                                viewModel.showToast(errMsg, isError = true)
+                            }
+                        )
+                    }
+
+                    CloudBackupAction.IMPORT -> {
+                        val downloadResult = GoogleDriveBackupManager.downloadAllTripsBackupZip(accessToken)
+                        downloadResult.fold(
+                            onSuccess = { bytes ->
+                                viewModel.importTripsFromBytes(bytes)
+                            },
+                            onFailure = { err ->
+                                val errMsg = if (err is CloudBackupNotFoundException) {
+                                    when (language) {
+                                        AppLanguage.ES -> "No se encontró ninguna copia en la carpeta TravelCash de Google Drive"
+                                        AppLanguage.EN -> "No backup found in the TravelCash folder on Google Drive"
+                                        AppLanguage.FR -> "Aucune sauvegarde trouvée dans le dossier TravelCash sur Google Drive"
+                                        AppLanguage.IT -> "Nessun backup trovato nella cartella TravelCash su Google Drive"
+                                        AppLanguage.ZH -> "在 Google Drive 的 TravelCash 文件夹中未找到备份"
+                                        AppLanguage.NL -> "Geen back-up gevonden in de map TravelCash op Google Drive"
+                                        AppLanguage.DE -> "Keine Sicherung im Ordner TravelCash auf Google Drive gefunden"
+                                        AppLanguage.PL -> "Nie znaleziono kopii zapasowej w folderze TravelCash na Dysku Google"
+                                        AppLanguage.PT -> "Nenhuma cópia encontrada na pasta TravelCash do Google Drive"
+                                    }
+                                } else {
+                                    when (language) {
+                                        AppLanguage.ES -> "Error al descargar copia de Google Drive: ${err.localizedMessage ?: ""}"
+                                        AppLanguage.EN -> "Error downloading backup from Google Drive: ${err.localizedMessage ?: ""}"
+                                        AppLanguage.FR -> "Erreur lors du téléchargement depuis Google Drive : ${err.localizedMessage ?: ""}"
+                                        AppLanguage.IT -> "Errore durante il download da Google Drive: ${err.localizedMessage ?: ""}"
+                                        AppLanguage.ZH -> "从 Google Drive 下载备份失败：${err.localizedMessage ?: ""}"
+                                        AppLanguage.NL -> "Fout bij downloaden van Google Drive: ${err.localizedMessage ?: ""}"
+                                        AppLanguage.DE -> "Fehler beim Herunterladen von Google Drive: ${err.localizedMessage ?: ""}"
+                                        AppLanguage.PL -> "Błąd pobierania z Dysku Google: ${err.localizedMessage ?: ""}"
+                                        AppLanguage.PT -> "Erro ao transferir cópia do Google Drive: ${err.localizedMessage ?: ""}"
+                                    }
+                                }
+                                viewModel.showToast(errMsg, isError = true)
+                            }
+                        )
+                    }
+                }
+            } finally {
+                isCloudSyncInProgress = false
+            }
+        }
+    }
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val action = pendingCloudAction
+        pendingCloudAction = null
+        val activity = context.findActivity()
+        if (result.resultCode == Activity.RESULT_OK && activity != null && action != null) {
+            try {
+                val authResult = GoogleDriveBackupManager.extractAuthorizationResultFromIntent(activity, result.data)
+                val token = authResult.accessToken
+                if (!token.isNullOrBlank()) {
+                    executeCloudActionWithToken(action, token)
+                } else {
+                    isCloudSyncInProgress = false
+                    val noTokenMsg = when (language) {
+                        AppLanguage.ES -> "No se obtuvo autorización para acceder a Google Drive"
+                        AppLanguage.EN -> "Authorization to access Google Drive was not granted"
+                        else -> "No Google Drive authorization token"
+                    }
+                    viewModel.showToast(noTokenMsg, isError = true)
+                }
+            } catch (e: Exception) {
+                isCloudSyncInProgress = false
+                viewModel.showToast(e.localizedMessage ?: "Error de autorización con Google Drive", isError = true)
+            }
+        } else {
+            isCloudSyncInProgress = false
+        }
+    }
+
+    fun startCloudBackupFlow(action: CloudBackupAction) {
+        if (action == CloudBackupAction.EXPORT && uiState.trips.isEmpty()) {
+            viewModel.showToast(texts.toastNoTripsToExport, isError = true)
+            return
+        }
+        val activity = context.findActivity() ?: return
+        isCloudSyncInProgress = true
+        coroutineScope.launch {
+            try {
+                val authResult = GoogleDriveBackupManager.authorizeDrive(activity)
+                val pendingIntent = authResult.pendingIntent
+                if (authResult.hasResolution() && pendingIntent != null) {
+                    pendingCloudAction = action
+                    driveAuthLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                } else {
+                    val token = authResult.accessToken
+                    if (!token.isNullOrBlank()) {
+                        executeCloudActionWithToken(action, token)
+                    } else {
+                        isCloudSyncInProgress = false
+                        val authErr = when (language) {
+                            AppLanguage.ES -> "No se pudo autorizar el acceso a Google Drive"
+                            AppLanguage.EN -> "Could not authorize Google Drive access"
+                            else -> "Google Drive authorization failed"
+                        }
+                        viewModel.showToast(authErr, isError = true)
+                    }
+                }
+            } catch (e: Exception) {
+                isCloudSyncInProgress = false
+                val configErr = when (language) {
+                    AppLanguage.ES -> "Error al conectar con Google Drive: ${e.localizedMessage ?: "verifica la configuración OAuth"}"
+                    AppLanguage.EN -> "Error connecting to Google Drive: ${e.localizedMessage ?: "check OAuth configuration"}"
+                    else -> "Google Drive error: ${e.localizedMessage ?: ""}"
+                }
+                viewModel.showToast(configErr, isError = true)
+            }
         }
     }
 
@@ -870,7 +1061,14 @@ fun TravelCashApp(
                         },
                         onImportZipClick = {
                             importZipLauncher.launch(arrayOf("*/*"))
-                        }
+                        },
+                        onExportCloudBackupClick = {
+                            startCloudBackupFlow(CloudBackupAction.EXPORT)
+                        },
+                        onImportCloudBackupClick = {
+                            startCloudBackupFlow(CloudBackupAction.IMPORT)
+                        },
+                        isCloudSyncInProgress = isCloudSyncInProgress
                     )
                 } else if (activeTrip != null) {
                     when (currentTab) {
