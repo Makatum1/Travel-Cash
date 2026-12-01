@@ -19,6 +19,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,6 +33,7 @@ object GoogleDriveBackupManager {
     const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
     const val APP_FOLDER_NAME = "TravelCash"
     const val BACKUP_FILE_NAME = "TravelCash_Backup_Todos_Los_Viajes.zip"
+    const val MAX_CLOUD_BACKUPS = 5
     private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
     private const val ZIP_MIME_TYPE = "application/zip"
 
@@ -69,26 +72,31 @@ object GoogleDriveBackupManager {
             .getAuthorizationResultFromIntent(data)
     }
 
+    fun buildTimestampedBackupFileName(now: LocalDateTime = LocalDateTime.now()): String {
+        val stamp = now.format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+        return "TravelCash_Backup_$stamp.zip"
+    }
+
     /**
-     * Sube o actualiza el archivo ZIP completo de todos los viajes dentro de la carpeta
-     * independiente "TravelCash" en Google Drive.
+     * Sube una nueva copia ZIP completa de todos los viajes dentro de la carpeta
+     * independiente "TravelCash" en Google Drive y mantiene un máximo de 5 copias,
+     * eliminando automáticamente las más antiguas.
      */
     suspend fun uploadAllTripsBackupZip(
         accessToken: String,
         zipBytes: ByteArray,
         filesApiUrl: String = DRIVE_FILES_API,
-        uploadApiUrl: String = DRIVE_UPLOAD_API
+        uploadApiUrl: String = DRIVE_UPLOAD_API,
+        maxBackups: Int = MAX_CLOUD_BACKUPS
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val folderId = findOrCreateAppFolder(accessToken, filesApiUrl)
-            val existingFileId = findBackupFileId(accessToken, folderId, filesApiUrl)
+            val backupName = buildTimestampedBackupFileName()
 
             val metadataJson = JSONObject().apply {
-                put("name", BACKUP_FILE_NAME)
+                put("name", backupName)
                 put("mimeType", ZIP_MIME_TYPE)
-                if (existingFileId == null) {
-                    put("parents", org.json.JSONArray().put(folderId))
-                }
+                put("parents", org.json.JSONArray().put(folderId))
             }.toString()
 
             val requestBody = MultipartBody.Builder()
@@ -101,30 +109,26 @@ object GoogleDriveBackupManager {
                 )
                 .build()
 
-            val request = if (existingFileId != null) {
-                Request.Builder()
-                    .url("$uploadApiUrl/$existingFileId?uploadType=multipart")
-                    .addHeader("Authorization", "Bearer $accessToken")
-                    .patch(requestBody)
-                    .build()
-            } else {
-                Request.Builder()
-                    .url("$uploadApiUrl?uploadType=multipart")
-                    .addHeader("Authorization", "Bearer $accessToken")
-                    .post(requestBody)
-                    .build()
-            }
+            val request = Request.Builder()
+                .url("$uploadApiUrl?uploadType=multipart")
+                .addHeader("Authorization", "Bearer $accessToken")
+                .post(requestBody)
+                .build()
 
-            client.newCall(request).execute().use { response ->
+            val uploadedId = client.newCall(request).execute().use { response ->
                 val bodyStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(
                         IOException("Drive upload failed (${response.code}): $bodyStr")
                     )
                 }
-                val fileId = JSONObject(bodyStr).optString("id").ifBlank { existingFileId ?: "" }
-                Result.success(fileId)
+                JSONObject(bodyStr).optString("id")
             }
+
+            // Mantener máximo 5 copias en la carpeta TravelCash, eliminando las más antiguas
+            pruneOldBackups(accessToken, folderId, maxBackups, filesApiUrl)
+
+            Result.success(uploadedId)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -223,50 +227,67 @@ object GoogleDriveBackupManager {
         folderId: String,
         filesApiUrl: String = DRIVE_FILES_API
     ): String? {
-        // 1. Buscar primero el archivo estándar exacto dentro de la carpeta TravelCash
-        val exactQuery = "name = '$BACKUP_FILE_NAME' and '$folderId' in parents and trashed = false"
-        val encodedExactQ = URLEncoder.encode(exactQuery, "UTF-8")
-        val exactUrl = "$filesApiUrl?q=$encodedExactQ&spaces=drive&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=5"
+        return listBackupFileIds(accessToken, folderId, filesApiUrl).firstOrNull()
+    }
 
-        val exactReq = Request.Builder()
-            .url(exactUrl)
+    internal fun listBackupFileIds(
+        accessToken: String,
+        folderId: String,
+        filesApiUrl: String = DRIVE_FILES_API
+    ): List<String> {
+        val query = "'$folderId' in parents and trashed = false and name contains '.zip'"
+        val encodedQ = URLEncoder.encode(query, "UTF-8")
+        val url = "$filesApiUrl?q=$encodedQ&spaces=drive&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=50"
+
+        val req = Request.Builder()
+            .url(url)
             .addHeader("Authorization", "Bearer $accessToken")
             .get()
             .build()
 
-        client.newCall(exactReq).execute().use { response ->
+        client.newCall(req).execute().use { response ->
             val bodyStr = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw IOException("Drive file query failed (${response.code}): $bodyStr")
             }
-            parseFirstFileId(bodyStr)?.let { return it }
-        }
-
-        // 2. Fallback: buscar cualquier archivo .zip dentro de la carpeta TravelCash
-        val fallbackQuery = "'$folderId' in parents and trashed = false and name contains '.zip'"
-        val encodedFallbackQ = URLEncoder.encode(fallbackQuery, "UTF-8")
-        val fallbackUrl = "$filesApiUrl?q=$encodedFallbackQ&spaces=drive&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=5"
-
-        val fallbackReq = Request.Builder()
-            .url(fallbackUrl)
-            .addHeader("Authorization", "Bearer $accessToken")
-            .get()
-            .build()
-
-        client.newCall(fallbackReq).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IOException("Drive fallback query failed (${response.code}): $bodyStr")
-            }
-            return parseFirstFileId(bodyStr)
+            return parseAllFileIds(bodyStr)
         }
     }
 
+    internal fun pruneOldBackups(
+        accessToken: String,
+        folderId: String,
+        maxBackups: Int = MAX_CLOUD_BACKUPS,
+        filesApiUrl: String = DRIVE_FILES_API
+    ) {
+        val allIds = listBackupFileIds(accessToken, folderId, filesApiUrl)
+        if (allIds.size <= maxBackups) return
+        val idsToDelete = allIds.drop(maxBackups)
+        for (oldId in idsToDelete) {
+            val deleteReq = Request.Builder()
+                .url("$filesApiUrl/$oldId")
+                .addHeader("Authorization", "Bearer $accessToken")
+                .delete()
+                .build()
+            runCatching {
+                client.newCall(deleteReq).execute().close()
+            }
+        }
+    }
+
+    internal fun parseAllFileIds(jsonResponse: String): List<String> {
+        if (jsonResponse.isBlank()) return emptyList()
+        val files = JSONObject(jsonResponse).optJSONArray("files") ?: return emptyList()
+        val result = mutableListOf<String>()
+        for (i in 0 until files.length()) {
+            val id = files.getJSONObject(i).optString("id")
+            if (id.isNotBlank()) result.add(id)
+        }
+        return result
+    }
+
     internal fun parseFirstFileId(jsonResponse: String): String? {
-        if (jsonResponse.isBlank()) return null
-        val files = JSONObject(jsonResponse).optJSONArray("files") ?: return null
-        if (files.length() == 0) return null
-        return files.getJSONObject(0).optString("id").takeIf { it.isNotBlank() }
+        return parseAllFileIds(jsonResponse).firstOrNull()
     }
 }
 

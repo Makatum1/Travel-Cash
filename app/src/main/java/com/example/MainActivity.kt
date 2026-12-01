@@ -186,6 +186,8 @@ fun TravelCashApp(
     val reminderNotificationsEnabled by viewModel.reminderNotificationsEnabled.collectAsStateWithLifecycle()
     val reminderHour by viewModel.reminderHour.collectAsStateWithLifecycle()
     val reminderMinute by viewModel.reminderMinute.collectAsStateWithLifecycle()
+    val showBackupOverdueReminder by viewModel.showBackupOverdueReminder.collectAsStateWithLifecycle()
+    val daysSinceLastBackup by viewModel.daysSinceLastBackup.collectAsStateWithLifecycle()
     val texts = UiTexts.get(language)
 
     fun sanitizeTripFileName(title: String, extension: String): String {
@@ -433,6 +435,7 @@ fun TravelCashApp(
                                     AppLanguage.PL -> "Kopia wszystkich podróży zapisana na Dysku Google (TravelCash)"
                                     AppLanguage.PT -> "Cópia de todas as viagens guardada no Google Drive (TravelCash)"
                                 }
+                                viewModel.markBackupCompleted()
                                 viewModel.showToast(okMsg)
                             },
                             onFailure = { err ->
@@ -780,6 +783,7 @@ fun TravelCashApp(
                 mimeType = "application/json",
                 dialogTitle = title
             )
+            viewModel.markBackupCompleted()
         } catch (e: Exception) {
             val errorMsg = when (language) {
                 AppLanguage.ES -> "Error al exportar JSON"
@@ -859,6 +863,7 @@ fun TravelCashApp(
                 mimeType = "application/zip",
                 dialogTitle = title
             )
+            viewModel.markBackupCompleted()
         } catch (e: Exception) {
             val errorMsg = when (language) {
                 AppLanguage.ES -> "Error al exportar ZIP"
@@ -1731,6 +1736,106 @@ fun TravelCashApp(
                     }
                 ) {
                     Text(texts.skipBtn)
+                }
+            }
+        )
+    }
+
+    if (showBackupOverdueReminder && pendingDuplicateCandidate == null) {
+        val overdueTitle = when (language) {
+            AppLanguage.ES -> "Copia de seguridad pendiente"
+            AppLanguage.EN -> "Backup reminder"
+            AppLanguage.FR -> "Sauvegarde en attente"
+            AppLanguage.IT -> "Backup in sospeso"
+            AppLanguage.ZH -> "备份提醒"
+            AppLanguage.NL -> "Back-up herinnering"
+            AppLanguage.DE -> "Sicherungserinnerung"
+            AppLanguage.PL -> "Przypomnienie o kopii"
+            AppLanguage.PT -> "Lembrete de cópia de segurança"
+        }
+        val overdueMsg = when (language) {
+            AppLanguage.ES -> "Llevas $daysSinceLastBackup días sin hacer una copia de seguridad de tus viajes. ¿Quieres hacerla ahora en la nube o en tu dispositivo?"
+            AppLanguage.EN -> "It has been $daysSinceLastBackup days since your last trip backup. Would you like to back up now to the cloud or locally?"
+            AppLanguage.FR -> "Cela fait $daysSinceLastBackup jours que vous n'avez pas sauvegardé vos voyages. Voulez-vous le faire sur le cloud ou en local ?"
+            AppLanguage.IT -> "Sono passati $daysSinceLastBackup giorni dall'ultimo backup dei tuoi viaggi. Vuoi farlo ora sul cloud o in locale?"
+            AppLanguage.ZH -> "距离上次行程备份已过去 $daysSinceLastBackup 天。您想立即备份到云端还是本地？"
+            AppLanguage.NL -> "Het is $daysSinceLastBackup dagen geleden sinds je laatste reisback-up. Wil je nu een back-up maken in de cloud of lokaal?"
+            AppLanguage.DE -> "Seit Ihrer letzten Reisesicherung sind $daysSinceLastBackup Tage vergangen. Möchten Sie jetzt in der Cloud oder lokal sichern?"
+            AppLanguage.PL -> "Minęło $daysSinceLastBackup dni od ostatniej kopii zapasowej podróży. Czy chcesz wykonać kopię w chmurze czy lokalnie?"
+            AppLanguage.PT -> "Já passaram $daysSinceLastBackup dias desde a última cópia de segurança das suas viagens. Deseja fazer agora na nuvem ou localmente?"
+        }
+        val cloudBackupBtn = when (language) {
+            AppLanguage.ES -> "En la nube (Google Drive)"
+            AppLanguage.EN -> "In the cloud (Google Drive)"
+            AppLanguage.FR -> "Dans le cloud (Google Drive)"
+            AppLanguage.IT -> "Nel cloud (Google Drive)"
+            AppLanguage.ZH -> "云端备份（Google Drive）"
+            AppLanguage.NL -> "In de cloud (Google Drive)"
+            AppLanguage.DE -> "In der Cloud (Google Drive)"
+            AppLanguage.PL -> "W chmurze (Dysk Google)"
+            AppLanguage.PT -> "Na nuvem (Google Drive)"
+        }
+        val localBackupBtn = when (language) {
+            AppLanguage.ES -> "Copia local (ZIP)"
+            AppLanguage.EN -> "Local backup (ZIP)"
+            AppLanguage.FR -> "Sauvegarde locale (ZIP)"
+            AppLanguage.IT -> "Backup locale (ZIP)"
+            AppLanguage.ZH -> "本地备份（ZIP）"
+            AppLanguage.NL -> "Lokale back-up (ZIP)"
+            AppLanguage.DE -> "Lokale Sicherung (ZIP)"
+            AppLanguage.PL -> "Kopia lokalna (ZIP)"
+            AppLanguage.PT -> "Cópia local (ZIP)"
+        }
+        val laterBtn = when (language) {
+            AppLanguage.ES -> "Más tarde"
+            AppLanguage.EN -> "Later"
+            AppLanguage.FR -> "Plus tard"
+            AppLanguage.IT -> "Più tardi"
+            AppLanguage.ZH -> "稍后"
+            AppLanguage.NL -> "Later"
+            AppLanguage.DE -> "Später"
+            AppLanguage.PL -> "Później"
+            AppLanguage.PT -> "Mais tarde"
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissBackupOverdueReminder() },
+            title = {
+                Text(text = overdueTitle, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = overdueMsg)
+                    Button(
+                        onClick = {
+                            viewModel.dismissBackupOverdueReminder()
+                            startCloudBackupFlow(CloudBackupAction.EXPORT)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TravelBlue),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(cloudBackupBtn, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.dismissBackupOverdueReminder()
+                            if (uiState.trips.isEmpty()) {
+                                viewModel.showToast(texts.toastNoTripsToExport, isError = true)
+                            } else {
+                                exportAndShareZip(null)
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localBackupBtn, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissBackupOverdueReminder() }) {
+                    Text(laterBtn)
                 }
             }
         )

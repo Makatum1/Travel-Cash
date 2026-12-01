@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.ParticipantEntity
 import com.example.data.model.TripEntity
+import com.example.domain.BackupReminderHelper
 import com.example.util.CloudBackupNotFoundException
 import com.example.util.ExportImportManager
 import com.example.util.GoogleDriveBackupManager
@@ -9,6 +10,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -163,5 +165,91 @@ class GoogleDriveBackupManagerTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `uploadAllTripsBackupZip keeps at most 5 backups and deletes oldest`() = runBlocking {
+        val deletedIds = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/drive/v3/files") { exchange ->
+            val method = exchange.requestMethod
+            val path = exchange.requestURI.path
+            val query = exchange.requestURI.rawQuery.orEmpty()
+
+            if (method == "DELETE") {
+                val id = path.substringAfterLast("/")
+                deletedIds.add(id)
+                exchange.sendResponseHeaders(204, -1)
+                return@createContext
+            }
+
+            if (method == "GET") {
+                val json = if (query.contains("mimeType")) {
+                    """{"files":[{"id":"folder-999","name":"TravelCash"}]}"""
+                } else {
+                    // 7 files ordered newest -> oldest
+                    """{"files":[
+                        {"id":"f7","name":"TravelCash_Backup_7.zip"},
+                        {"id":"f6","name":"TravelCash_Backup_6.zip"},
+                        {"id":"f5","name":"TravelCash_Backup_5.zip"},
+                        {"id":"f4","name":"TravelCash_Backup_4.zip"},
+                        {"id":"f3","name":"TravelCash_Backup_3.zip"},
+                        {"id":"f2","name":"TravelCash_Backup_2.zip"},
+                        {"id":"f1","name":"TravelCash_Backup_1.zip"}
+                    ]}"""
+                }
+                val bytes = json.toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+                return@createContext
+            }
+            exchange.sendResponseHeaders(404, -1)
+        }
+
+        server.createContext("/upload/drive/v3/files") { exchange ->
+            exchange.requestBody.readBytes()
+            val json = """{"id":"f7","name":"TravelCash_Backup_7.zip"}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, json.size.toLong())
+            exchange.responseBody.use { it.write(json) }
+        }
+
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val result = GoogleDriveBackupManager.uploadAllTripsBackupZip(
+                accessToken = "fake-token",
+                zipBytes = byteArrayOf(1, 2, 3),
+                filesApiUrl = "$baseUrl/drive/v3/files",
+                uploadApiUrl = "$baseUrl/upload/drive/v3/files",
+                maxBackups = 5
+            )
+            assertTrue(result.isSuccess)
+            assertEquals(listOf("f2", "f1"), deletedIds)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `BackupReminderHelper triggers after 7 days and respects 24h snooze`() {
+        val dayMs = BackupReminderHelper.ONE_DAY_MS
+        val t0 = 1_000_000_000L
+
+        // 6 days later -> not overdue
+        assertFalse(BackupReminderHelper.isBackupOverdue(t0, 0L, t0 + 6 * dayMs, hasTrips = true))
+
+        // 7 days later -> overdue
+        assertTrue(BackupReminderHelper.isBackupOverdue(t0, 0L, t0 + 7 * dayMs, hasTrips = true))
+        assertEquals(7, BackupReminderHelper.daysSinceLastBackup(t0, t0 + 7 * dayMs))
+
+        // No trips -> never overdue
+        assertFalse(BackupReminderHelper.isBackupOverdue(t0, 0L, t0 + 10 * dayMs, hasTrips = false))
+
+        // Snoozed 2 hours ago -> still suppressed
+        val reminderShownAt = t0 + 7 * dayMs
+        assertFalse(BackupReminderHelper.isBackupOverdue(t0, reminderShownAt, reminderShownAt + 2 * 60 * 60 * 1000L, hasTrips = true))
+
+        // 24h after snooze -> reminds again
+        assertTrue(BackupReminderHelper.isBackupOverdue(t0, reminderShownAt, reminderShownAt + dayMs, hasTrips = true))
     }
 }

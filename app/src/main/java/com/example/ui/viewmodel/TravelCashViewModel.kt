@@ -17,6 +17,7 @@ import com.example.data.model.TripEntity
 import com.example.data.remote.NominatimPlaceSuggestion
 import com.example.data.remote.NominatimService
 import com.example.data.repository.TravelCashRepository
+import com.example.domain.BackupReminderHelper
 import com.example.domain.DebtCalculationResult
 import com.example.domain.DebtCalculator
 import com.example.domain.TripMergeHelper
@@ -190,6 +191,15 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
         prefs.getInt(DailyReminderScheduler.KEY_MINUTE, DailyReminderScheduler.DEFAULT_MINUTE).coerceIn(0, 59)
     )
     val reminderMinute: StateFlow<Int> = _reminderMinute.asStateFlow()
+
+    private val keyLastBackupMs = "last_backup_timestamp_ms"
+    private val keyLastBackupReminderMs = "last_backup_reminder_shown_ms"
+
+    private val _showBackupOverdueReminder = MutableStateFlow(false)
+    val showBackupOverdueReminder: StateFlow<Boolean> = _showBackupOverdueReminder.asStateFlow()
+
+    private val _daysSinceLastBackup = MutableStateFlow(0)
+    val daysSinceLastBackup: StateFlow<Int> = _daysSinceLastBackup.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(MainTab.EXPENSES)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
@@ -365,6 +375,19 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
             if (validSavedTrip == null) {
                 val fallbackId = seedTripId ?: allTrips.firstOrNull()?.id
                 setActiveTripId(fallbackId)
+            }
+
+            // Comprobar si han pasado 7 días o más desde la última copia de seguridad
+            val nowMs = System.currentTimeMillis()
+            val lastBackupMs = prefs.getLong(keyLastBackupMs, 0L)
+            if (lastBackupMs <= 0L) {
+                prefs.edit().putLong(keyLastBackupMs, nowMs).apply()
+            } else {
+                val lastReminderMs = prefs.getLong(keyLastBackupReminderMs, 0L)
+                if (BackupReminderHelper.isBackupOverdue(lastBackupMs, lastReminderMs, nowMs, allTrips.isNotEmpty())) {
+                    _daysSinceLastBackup.value = BackupReminderHelper.daysSinceLastBackup(lastBackupMs, nowMs)
+                    _showBackupOverdueReminder.value = true
+                }
             }
             // Asegurar que si existe el viaje de prueba (Viaje a Roma), el gasto del restaurante tenga la imagen de ejemplo
             try {
@@ -946,6 +969,23 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
             AppLanguage.PT -> "Idioma alterado para Português"
         }
         showToast(msg)
+    }
+
+    fun markBackupCompleted() {
+        val nowMs = System.currentTimeMillis()
+        prefs.edit()
+            .putLong(keyLastBackupMs, nowMs)
+            .remove(keyLastBackupReminderMs)
+            .apply()
+        _showBackupOverdueReminder.value = false
+    }
+
+    fun dismissBackupOverdueReminder() {
+        val nowMs = System.currentTimeMillis()
+        prefs.edit()
+            .putLong(keyLastBackupReminderMs, nowMs)
+            .apply()
+        _showBackupOverdueReminder.value = false
     }
 
     fun setReminderNotificationsEnabled(enabled: Boolean) {
