@@ -252,4 +252,25 @@ class GoogleDriveBackupManagerTest {
         // 24h after snooze -> reminds again
         assertTrue(BackupReminderHelper.isBackupOverdue(t0, reminderShownAt, reminderShownAt + dayMs, hasTrips = true))
     }
+
+    @Test
+    fun `fetchDriveUserEmail extracts emailAddress from Drive about endpoint`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/drive/v3/about") { exchange ->
+            val bytes = """{"user":{"displayName":"Viajero","emailAddress":"viajero@gmail.com"}}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val email = GoogleDriveBackupManager.fetchDriveUserEmail(
+                accessToken = "fake-token",
+                aboutApiUrl = "$baseUrl/drive/v3/about"
+            )
+            assertEquals("viajero@gmail.com", email)
+        } finally {
+            server.stop(0)
+        }
+    }
 }

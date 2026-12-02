@@ -25,8 +25,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Brightness4
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
@@ -70,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -98,7 +102,10 @@ fun SettingsTabScreen(
     onImportZipClick: () -> Unit,
     onExportCloudBackupClick: () -> Unit = {},
     onImportCloudBackupClick: () -> Unit = {},
-    isCloudSyncInProgress: Boolean = false
+    isCloudSyncInProgress: Boolean = false,
+    driveAccountEmail: String? = null,
+    onSignInCloudClick: () -> Unit = {},
+    onSignOutCloudClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val texts = UiTexts.get(language)
@@ -288,6 +295,120 @@ fun SettingsTabScreen(
                                 text = texts.importBtn,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val noDriveAccountLabel = when (language) {
+                        AppLanguage.ES -> "Sin cuenta de Google Drive vinculada"
+                        AppLanguage.EN -> "No Google Drive account linked"
+                        AppLanguage.FR -> "Aucun compte Google Drive lié"
+                        AppLanguage.IT -> "Nessun account Google Drive collegato"
+                        AppLanguage.ZH -> "未关联 Google Drive 账号"
+                        AppLanguage.NL -> "Geen Google Drive-account gekoppeld"
+                        AppLanguage.DE -> "Kein Google Drive-Konto verknüpft"
+                        AppLanguage.PL -> "Brak połączonego konta Dysku Google"
+                        AppLanguage.PT -> "Nenhuma conta Google Drive associada"
+                    }
+                    val signInDriveLabel = when (language) {
+                        AppLanguage.ES -> "Iniciar sesión"
+                        AppLanguage.EN -> "Sign in"
+                        AppLanguage.FR -> "Connexion"
+                        AppLanguage.IT -> "Accedi"
+                        AppLanguage.ZH -> "登录"
+                        AppLanguage.NL -> "Inloggen"
+                        AppLanguage.DE -> "Anmelden"
+                        AppLanguage.PL -> "Zaloguj"
+                        AppLanguage.PT -> "Iniciar sessão"
+                    }
+                    val signOutDriveLabel = when (language) {
+                        AppLanguage.ES -> "Cerrar sesión"
+                        AppLanguage.EN -> "Sign out"
+                        AppLanguage.FR -> "Déconnexion"
+                        AppLanguage.IT -> "Esci"
+                        AppLanguage.ZH -> "退出登录"
+                        AppLanguage.NL -> "Uitloggen"
+                        AppLanguage.DE -> "Abmelden"
+                        AppLanguage.PL -> "Wyloguj"
+                        AppLanguage.PT -> "Terminar sessão"
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (!driveAccountEmail.isNullOrBlank()) {
+                            EmeraldGreenLight.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (!driveAccountEmail.isNullOrBlank()) EmeraldGreenDark.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (!driveAccountEmail.isNullOrBlank()) Icons.Default.CloudDone else Icons.Default.AccountCircle,
+                                    contentDescription = null,
+                                    tint = if (!driveAccountEmail.isNullOrBlank()) EmeraldGreenDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = driveAccountEmail ?: noDriveAccountLabel,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = if (!driveAccountEmail.isNullOrBlank()) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            if (!driveAccountEmail.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = onSignOutCloudClick,
+                                    enabled = !isCloudSyncInProgress,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = signOutDriveLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = onSignInCloudClick,
+                                    enabled = !isCloudSyncInProgress,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = signInDriveLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TravelBlue
+                                    )
+                                }
+                            }
                         }
                     }
 

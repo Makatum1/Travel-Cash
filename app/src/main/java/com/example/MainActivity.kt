@@ -125,7 +125,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class CloudBackupAction { EXPORT, IMPORT }
+private enum class CloudBackupAction { SIGN_IN_ONLY, EXPORT, IMPORT }
 
 private fun Context.findActivity(): Activity? {
     var current: Context? = this
@@ -188,6 +188,7 @@ fun TravelCashApp(
     val reminderMinute by viewModel.reminderMinute.collectAsStateWithLifecycle()
     val showBackupOverdueReminder by viewModel.showBackupOverdueReminder.collectAsStateWithLifecycle()
     val daysSinceLastBackup by viewModel.daysSinceLastBackup.collectAsStateWithLifecycle()
+    val driveAccountEmail by viewModel.driveAccountEmail.collectAsStateWithLifecycle()
     val texts = UiTexts.get(language)
 
     fun sanitizeTripFileName(title: String, extension: String): String {
@@ -402,12 +403,40 @@ fun TravelCashApp(
     val coroutineScope = rememberCoroutineScope()
     var isCloudSyncInProgress by remember { mutableStateOf(false) }
     var pendingCloudAction by remember { mutableStateOf<CloudBackupAction?>(null) }
+    var pendingSignInPromptAction by remember { mutableStateOf<CloudBackupAction?>(null) }
 
-    fun executeCloudActionWithToken(action: CloudBackupAction, accessToken: String) {
+    fun executeCloudActionWithToken(
+        action: CloudBackupAction,
+        accessToken: String,
+        accountEmailHint: String? = null
+    ) {
         coroutineScope.launch {
             isCloudSyncInProgress = true
             try {
+                if (driveAccountEmail.isNullOrBlank()) {
+                    val resolvedEmail = accountEmailHint?.takeIf { it.isNotBlank() }
+                        ?: GoogleDriveBackupManager.fetchDriveUserEmail(accessToken)
+                    if (!resolvedEmail.isNullOrBlank()) {
+                        viewModel.setDriveAccountEmail(resolvedEmail)
+                    }
+                }
                 when (action) {
+                    CloudBackupAction.SIGN_IN_ONLY -> {
+                        val linkedEmail = viewModel.driveAccountEmail.value
+                        val okSignIn = when (language) {
+                            AppLanguage.ES -> if (linkedEmail != null) "Cuenta de Google Drive vinculada: $linkedEmail" else "Sesión iniciada en Google Drive"
+                            AppLanguage.EN -> if (linkedEmail != null) "Google Drive account linked: $linkedEmail" else "Signed in to Google Drive"
+                            AppLanguage.FR -> if (linkedEmail != null) "Compte Google Drive lié : $linkedEmail" else "Connecté à Google Drive"
+                            AppLanguage.IT -> if (linkedEmail != null) "Account Google Drive collegato: $linkedEmail" else "Accesso a Google Drive effettuato"
+                            AppLanguage.ZH -> if (linkedEmail != null) "已关联 Google Drive 账号：$linkedEmail" else "已登录 Google Drive"
+                            AppLanguage.NL -> if (linkedEmail != null) "Google Drive-account gekoppeld: $linkedEmail" else "Ingelogd bij Google Drive"
+                            AppLanguage.DE -> if (linkedEmail != null) "Google Drive-Konto verknüpft: $linkedEmail" else "Bei Google Drive angemeldet"
+                            AppLanguage.PL -> if (linkedEmail != null) "Połączono konto Dysku Google: $linkedEmail" else "Zalogowano na Dysku Google"
+                            AppLanguage.PT -> if (linkedEmail != null) "Conta Google Drive associada: $linkedEmail" else "Sessão iniciada no Google Drive"
+                        }
+                        viewModel.showToast(okSignIn)
+                    }
+
                     CloudBackupAction.EXPORT -> {
                         val zipBytes = withContext(Dispatchers.IO) {
                             ByteArrayOutputStream().use { baos ->
@@ -508,8 +537,9 @@ fun TravelCashApp(
             try {
                 val authResult = GoogleDriveBackupManager.extractAuthorizationResultFromIntent(activity, result.data)
                 val token = authResult.accessToken
+                val emailHint = authResult.toGoogleSignInAccount()?.email
                 if (!token.isNullOrBlank()) {
-                    executeCloudActionWithToken(action, token)
+                    executeCloudActionWithToken(action, token, emailHint)
                 } else {
                     isCloudSyncInProgress = false
                     val noTokenMsg = when (language) {
@@ -528,9 +558,13 @@ fun TravelCashApp(
         }
     }
 
-    fun startCloudBackupFlow(action: CloudBackupAction) {
+    fun startCloudBackupFlow(action: CloudBackupAction, bypassEmailCheck: Boolean = false) {
         if (action == CloudBackupAction.EXPORT && uiState.trips.isEmpty()) {
             viewModel.showToast(texts.toastNoTripsToExport, isError = true)
+            return
+        }
+        if (!bypassEmailCheck && action != CloudBackupAction.SIGN_IN_ONLY && driveAccountEmail.isNullOrBlank()) {
+            pendingSignInPromptAction = action
             return
         }
         val activity = context.findActivity() ?: return
@@ -544,8 +578,9 @@ fun TravelCashApp(
                     driveAuthLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
                 } else {
                     val token = authResult.accessToken
+                    val emailHint = authResult.toGoogleSignInAccount()?.email
                     if (!token.isNullOrBlank()) {
-                        executeCloudActionWithToken(action, token)
+                        executeCloudActionWithToken(action, token, emailHint)
                     } else {
                         isCloudSyncInProgress = false
                         val authErr = when (language) {
@@ -1074,7 +1109,26 @@ fun TravelCashApp(
                         onImportCloudBackupClick = {
                             startCloudBackupFlow(CloudBackupAction.IMPORT)
                         },
-                        isCloudSyncInProgress = isCloudSyncInProgress
+                        isCloudSyncInProgress = isCloudSyncInProgress,
+                        driveAccountEmail = driveAccountEmail,
+                        onSignInCloudClick = {
+                            startCloudBackupFlow(CloudBackupAction.SIGN_IN_ONLY, bypassEmailCheck = true)
+                        },
+                        onSignOutCloudClick = {
+                            viewModel.setDriveAccountEmail(null)
+                            val signedOutMsg = when (language) {
+                                AppLanguage.ES -> "Sesión de Google Drive cerrada"
+                                AppLanguage.EN -> "Signed out of Google Drive"
+                                AppLanguage.FR -> "Déconnecté de Google Drive"
+                                AppLanguage.IT -> "Disconnesso da Google Drive"
+                                AppLanguage.ZH -> "已退出 Google Drive 登录"
+                                AppLanguage.NL -> "Uitgelogd bij Google Drive"
+                                AppLanguage.DE -> "Von Google Drive abgemeldet"
+                                AppLanguage.PL -> "Wylogowano z Dysku Google"
+                                AppLanguage.PT -> "Sessão do Google Drive terminada"
+                            }
+                            viewModel.showToast(signedOutMsg)
+                        }
                     )
                 } else if (activeTrip != null) {
                     when (currentTab) {
@@ -1736,6 +1790,64 @@ fun TravelCashApp(
                     }
                 ) {
                     Text(texts.skipBtn)
+                }
+            }
+        )
+    }
+
+    if (pendingSignInPromptAction != null) {
+        val actionToContinue = pendingSignInPromptAction!!
+        val needAccountTitle = when (language) {
+            AppLanguage.ES -> "Cuenta de Google Drive requerida"
+            AppLanguage.EN -> "Google Drive account required"
+            AppLanguage.FR -> "Compte Google Drive requis"
+            AppLanguage.IT -> "Account Google Drive richiesto"
+            AppLanguage.ZH -> "需要 Google Drive 账号"
+            AppLanguage.NL -> "Google Drive-account vereist"
+            AppLanguage.DE -> "Google Drive-Konto erforderlich"
+            AppLanguage.PL -> "Wymagane konto Dysku Google"
+            AppLanguage.PT -> "Conta Google Drive necessária"
+        }
+        val needAccountMsg = when (language) {
+            AppLanguage.ES -> "No hay ningún correo vinculado para Google Drive. Inicia sesión con tu cuenta de Google para continuar."
+            AppLanguage.EN -> "No email is linked for Google Drive. Sign in with your Google account to continue."
+            AppLanguage.FR -> "Aucun e-mail n'est lié à Google Drive. Connectez-vous avec votre compte Google pour continuer."
+            AppLanguage.IT -> "Nessun indirizzo e-mail collegato a Google Drive. Accedi con il tuo account Google per continuare."
+            AppLanguage.ZH -> "尚未关联 Google Drive 邮箱。请登录您的 Google 账号以继续。"
+            AppLanguage.NL -> "Er is geen e-mailadres gekoppeld voor Google Drive. Log in met je Google-account om door te gaan."
+            AppLanguage.DE -> "Keine E-Mail-Adresse für Google Drive verknüpft. Melden Sie sich mit Ihrem Google-Konto an, um fortzufahren."
+            AppLanguage.PL -> "Brak powiązanego adresu e-mail dla Dysku Google. Zaloguj się na konto Google, aby kontynuować."
+            AppLanguage.PT -> "Nenhum e-mail associado ao Google Drive. Inicie sessão com a sua conta Google para continuar."
+        }
+        val signInAndContinueBtn = when (language) {
+            AppLanguage.ES -> "Registrar cuenta Google Drive"
+            AppLanguage.EN -> "Sign in to Google Drive"
+            AppLanguage.FR -> "Se connecter à Google Drive"
+            AppLanguage.IT -> "Accedi a Google Drive"
+            AppLanguage.ZH -> "登录 Google Drive"
+            AppLanguage.NL -> "Inloggen bij Google Drive"
+            AppLanguage.DE -> "Bei Google Drive anmelden"
+            AppLanguage.PL -> "Zaloguj na Dysk Google"
+            AppLanguage.PT -> "Iniciar sessão no Google Drive"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingSignInPromptAction = null },
+            title = { Text(text = needAccountTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(text = needAccountMsg) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingSignInPromptAction = null
+                        startCloudBackupFlow(actionToContinue, bypassEmailCheck = true)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TravelBlue)
+                ) {
+                    Text(signInAndContinueBtn, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSignInPromptAction = null }) {
+                    Text(texts.cancel)
                 }
             }
         )

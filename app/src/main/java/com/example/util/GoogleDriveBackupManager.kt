@@ -39,6 +39,7 @@ object GoogleDriveBackupManager {
 
     private const val DRIVE_FILES_API = "https://www.googleapis.com/drive/v3/files"
     private const val DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files"
+    private const val DRIVE_ABOUT_API = "https://www.googleapis.com/drive/v3/about"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -70,6 +71,32 @@ object GoogleDriveBackupManager {
     fun extractAuthorizationResultFromIntent(activity: Activity, data: Intent?): AuthorizationResult {
         return Identity.getAuthorizationClient(activity)
             .getAuthorizationResultFromIntent(data)
+    }
+
+    /**
+     * Obtiene el correo electrónico del usuario autenticado en Google Drive.
+     */
+    suspend fun fetchDriveUserEmail(
+        accessToken: String,
+        aboutApiUrl: String = DRIVE_ABOUT_API
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("$aboutApiUrl?fields=user(emailAddress)")
+                .addHeader("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val bodyStr = response.body?.string().orEmpty()
+                if (bodyStr.isBlank()) return@withContext null
+                val userObj = JSONObject(bodyStr).optJSONObject("user") ?: return@withContext null
+                userObj.optString("emailAddress").takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun buildTimestampedBackupFileName(now: LocalDateTime = LocalDateTime.now()): String {

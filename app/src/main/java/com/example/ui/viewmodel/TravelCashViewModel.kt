@@ -201,6 +201,13 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
     private val _daysSinceLastBackup = MutableStateFlow(0)
     val daysSinceLastBackup: StateFlow<Int> = _daysSinceLastBackup.asStateFlow()
 
+    private val keyDriveAccountEmail = "drive_account_email"
+
+    private val _driveAccountEmail = MutableStateFlow(
+        prefs.getString(keyDriveAccountEmail, null)?.takeIf { it.isNotBlank() }
+    )
+    val driveAccountEmail: StateFlow<String?> = _driveAccountEmail.asStateFlow()
+
     private val _selectedTab = MutableStateFlow(MainTab.EXPENSES)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
 
@@ -969,6 +976,18 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
             AppLanguage.PT -> "Idioma alterado para Português"
         }
         showToast(msg)
+    }
+
+    fun setDriveAccountEmail(email: String?) {
+        val clean = email?.trim()?.takeIf { it.isNotBlank() }
+        _driveAccountEmail.value = clean
+        prefs.edit().apply {
+            if (clean == null) {
+                remove(keyDriveAccountEmail)
+            } else {
+                putString(keyDriveAccountEmail, clean)
+            }
+        }.apply()
     }
 
     fun markBackupCompleted() {
