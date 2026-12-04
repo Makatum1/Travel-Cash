@@ -1217,4 +1217,24 @@ class TravelCashEnhancementsTest {
         val zipFileName = "Travel - ${tripTitle.trim()}.zip"
         assertEquals("Travel - Camino de Invierno.zip", zipFileName)
     }
+
+    @Test
+    fun splitMode_persistsExactAndPercentageAndDefaultsToEqualForLegacy() {
+        assertEquals(
+            com.example.ui.modals.SplitMode.EQUAL,
+            com.example.ui.modals.SplitMode.fromStorage(null)
+        )
+        assertEquals(
+            com.example.ui.modals.SplitMode.EQUAL,
+            com.example.ui.modals.SplitMode.fromStorage("")
+        )
+        assertEquals(
+            com.example.ui.modals.SplitMode.EXACT,
+            com.example.ui.modals.SplitMode.fromStorage("EXACT")
+        )
+        assertEquals(
+            com.example.ui.modals.SplitMode.PERCENTAGE,
+            com.example.ui.modals.SplitMode.fromStorage("PERCENTAGE")
+        )
+    }
 }

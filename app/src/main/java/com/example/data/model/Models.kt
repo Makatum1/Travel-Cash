@@ -70,6 +70,7 @@ data class ExpenseEntity(
     val paidById: String,             // ID del participante que pagó (o "bote-comun")
     val photos: List<String> = emptyList(),
     val splits: List<ExpenseSplit> = emptyList(),
+    val splitMode: String = "EQUAL",
     val prorationDays: Int? = null,
     val createdAt: Long = System.currentTimeMillis()
 )

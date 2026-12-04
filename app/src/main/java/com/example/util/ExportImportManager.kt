@@ -1712,6 +1712,7 @@ object ExportImportManager {
                     put("paidById", e.paidById)
                     put("photos", photosArr)
                     put("splits", splitsArr)
+                    put("splitMode", e.splitMode)
                     if (e.prorationDays != null) put("prorationDays", e.prorationDays)
                     put("createdAt", e.createdAt)
                 }
@@ -1823,6 +1824,7 @@ object ExportImportManager {
                 paidById = o.optString("paidById", ""),
                 photos = photos,
                 splits = splits,
+                splitMode = o.optString("splitMode", "EQUAL").ifBlank { "EQUAL" },
                 prorationDays = if (o.has("prorationDays") && !o.isNull("prorationDays")) o.optInt("prorationDays") else null,
                 createdAt = o.optLong("createdAt", System.currentTimeMillis())
             )

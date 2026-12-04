@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.DatePickerDialog
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -161,6 +162,16 @@ enum class SplitMode(val labelEs: String, val labelEn: String) {
             EQUAL -> "Partes iguais"
             EXACT -> "Montantes exatos"
             PERCENTAGE -> "Percentagens (%)"
+        }
+    }
+
+    companion object {
+        fun fromStorage(value: String?): SplitMode {
+            return when (value?.trim()?.uppercase(Locale.ROOT)) {
+                "EXACT" -> EXACT
+                "PERCENTAGE" -> PERCENTAGE
+                else -> EQUAL
+            }
         }
     }
 }
@@ -359,7 +370,11 @@ fun AddExpenseModal(
     var previewReceiptUri by remember { mutableStateOf<String?>(null) }
 
     // Estado de división (Splits)
-    var splitMode by remember { mutableStateOf(SplitMode.EQUAL) }
+    var splitMode by remember(existingExpense?.id) {
+        val loaded = SplitMode.fromStorage(existingExpense?.splitMode)
+        Log.d("AddExpenseModal", "Loaded splitMode=$loaded for expense=${existingExpense?.id} (raw=${existingExpense?.splitMode})")
+        mutableStateOf(loaded)
+    }
     val includedParticipantIds = remember {
         val map = mutableStateMapOf<String, Boolean>()
         if (existingExpense != null && existingExpense.splits.isNotEmpty()) {
@@ -1999,9 +2014,11 @@ fun AddExpenseModal(
                                 paidById = paidById,
                                 photos = photos,
                                 splits = finalSplits,
+                                splitMode = splitMode.name,
                                 prorationDays = prorationDaysText.toIntOrNull()?.takeIf { it > 1 },
                                 createdAt = existingExpense?.createdAt ?: System.currentTimeMillis()
                             )
+                            Log.d("AddExpenseModal", "Saving expense=${newExpense.id} with splitMode=${newExpense.splitMode}")
                             onClearPlaceSuggestions()
                             onSaveExpense(newExpense, isEdit)
                             onDismiss()

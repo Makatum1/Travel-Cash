@@ -19,7 +19,7 @@ import com.example.data.model.TripEntity
         ExpenseEntity::class,
         IncomeEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -44,6 +44,12 @@ abstract class TravelCashDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN splitMode TEXT NOT NULL DEFAULT 'EQUAL'")
+            }
+        }
+
         fun getInstance(context: Context): TravelCashDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -51,7 +57,7 @@ abstract class TravelCashDatabase : RoomDatabase() {
                     TravelCashDatabase::class.java,
                     "travel_cash_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

@@ -174,4 +174,21 @@ class ExportImportManagerTest {
         assertEquals("malaga", ExportImportManager.normalizeTripName("Málaga"))
         assertEquals("Viaje a roma", ExportImportManager.capitalizeTripName("  viaje a roma "))
     }
+
+    @Test
+    fun `exportFullBackupJson and parseFullBackupJson preserve splitMode`() {
+        val (trips, parts, expsAndIncs) = sampleData()
+        val trip1 = trips.first()
+        val expExact = expsAndIncs.first[0].copy(splitMode = "EXACT")
+        val expPct = expsAndIncs.first[1].copy(splitMode = "PERCENTAGE")
+        val json = ExportImportManager.exportFullBackupJson(
+            trips = listOf(trip1),
+            participants = parts.filter { it.tripId == trip1.id },
+            expenses = listOf(expExact, expPct),
+            incomes = expsAndIncs.second.filter { it.tripId == trip1.id }
+        )
+        val restored = ExportImportManager.parseFullBackupJson(json)
+        assertEquals("EXACT", restored.expenses.first { it.id == expExact.id }.splitMode)
+        assertEquals("PERCENTAGE", restored.expenses.first { it.id == expPct.id }.splitMode)
+    }
 }
