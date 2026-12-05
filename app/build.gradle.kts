@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 import org.gradle.api.tasks.bundling.Zip
 
 plugins {
@@ -20,6 +21,18 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val localProps = Properties().apply {
+      val localPropsFile = rootProject.file("local.properties")
+      if (localPropsFile.exists()) {
+        localPropsFile.inputStream().use { load(it) }
+      }
+    }
+    val geoapifyKey = (localProps.getProperty("GEOAPIFY_API_KEY")
+      ?: providers.gradleProperty("GEOAPIFY_API_KEY").orNull
+      ?: System.getenv("GEOAPIFY_API_KEY")
+      ?: "").trim().replace("\"", "\\\"")
+    buildConfigField("String", "GEOAPIFY_API_KEY", "\"$geoapifyKey\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

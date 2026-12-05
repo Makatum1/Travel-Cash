@@ -3,6 +3,7 @@
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.LocationManager
+import com.example.BuildConfig
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -179,14 +180,122 @@ object NominatimService {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    private data class CachedSearchEntry(
+        val timestampMs: Long,
+        val results: List<NominatimPlaceSuggestion>
+    )
+
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L
+    private val searchCache = LinkedHashMap<String, CachedSearchEntry>(32, 0.75f, true)
+
+    @Volatile
+    var primaryProvider: PlaceSearchProvider = GeoapifyPlaceProvider(
+        apiKeyProvider = { BuildConfig.GEOAPIFY_API_KEY },
+        client = client
+    )
+
+    @Volatile
+    var fallbackProvider: PlaceSearchProvider = object : PlaceSearchProvider {
+        override val providerName: String = "Geocoder+Nominatim"
+
+        override suspend fun searchPlaces(
+            query: String,
+            userLat: Double?,
+            userLon: Double?,
+            limit: Int,
+            language: String,
+            context: Context?
+        ): List<NominatimPlaceSuggestion> = searchWithFallbackInternal(query, userLat, userLon, context)
+
+        override suspend fun reverseGeocode(
+            lat: Double,
+            lon: Double,
+            language: String,
+            context: Context?
+        ): Pair<String, String>? = reverseWithNominatimInternal(lat, lon, language)
+    }
+
+    fun clearSearchCache() {
+        synchronized(searchCache) {
+            searchCache.clear()
+        }
+    }
+
     /**
-     * Consulta el Geocoder nativo del dispositivo (Google Play Services / Google Maps)
-     * complementado con la API de OpenStreetMap Nominatim con prioridad por cercanía GPS,
-     * extrayendo de forma precisa el título del establecimiento o POI para asignarlo como Lugar
-     * y la dirección formateada para el campo Dirección.
+     * Busca ubicaciones usando el proveedor principal configurado (Geoapify por defecto)
+     * con caché en memoria y respaldo automático a Geocoder nativo + OpenStreetMap Nominatim.
      */
-    @Suppress("DEPRECATION")
     suspend fun searchPlacesByProximity(
+        query: String,
+        userLat: Double?,
+        userLon: Double?,
+        context: Context? = null
+    ): List<NominatimPlaceSuggestion> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) return@withContext emptyList()
+
+        val langTag = java.util.Locale.getDefault().language.ifBlank { "es" }
+        val cacheKey = buildString {
+            append(cleanQuery.lowercase(java.util.Locale.ROOT))
+            append('|').append(langTag)
+            append('|').append(userLat?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "none")
+            append('|').append(userLon?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "none")
+        }
+
+        val now = System.currentTimeMillis()
+        synchronized(searchCache) {
+            val cached = searchCache[cacheKey]
+            if (cached != null && (now - cached.timestampMs) <= CACHE_TTL_MS) {
+                return@withContext cached.results
+            }
+        }
+
+        val primaryResults = runCatching {
+            primaryProvider.searchPlaces(
+                query = cleanQuery,
+                userLat = userLat,
+                userLon = userLon,
+                limit = 15,
+                language = langTag,
+                context = context
+            )
+        }.getOrDefault(emptyList())
+
+        val combined = if (primaryResults.isNotEmpty()) {
+            primaryResults
+        } else {
+            runCatching {
+                fallbackProvider.searchPlaces(
+                    query = cleanQuery,
+                    userLat = userLat,
+                    userLon = userLon,
+                    limit = 20,
+                    language = langTag,
+                    context = context
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val sorted = if (userLat != null && userLon != null) {
+            combined.sortedBy { it.euclideanDistance ?: Double.MAX_VALUE }
+        } else {
+            combined
+        }
+
+        if (sorted.isNotEmpty()) {
+            synchronized(searchCache) {
+                if (searchCache.size >= 50) {
+                    val firstKey = searchCache.entries.firstOrNull()?.key
+                    if (firstKey != null) searchCache.remove(firstKey)
+                }
+                searchCache[cacheKey] = CachedSearchEntry(now, sorted)
+            }
+        }
+        sorted
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun searchWithFallbackInternal(
         query: String,
         userLat: Double?,
         userLon: Double?,
@@ -390,7 +499,7 @@ object NominatimService {
         }
     }
 
-    private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    internal fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val r = 6371.0
         val dLat = Math.toRadians(lat2 - lat1)
         val dLon = Math.toRadians(lon2 - lon1)
@@ -468,7 +577,24 @@ object NominatimService {
             }
         } catch (_: Exception) {}
 
-        // 2. Respaldo mediante OpenStreetMap Nominatim Reverse
+        // 2. Intentar con proveedor principal (Geoapify)
+        val langTag = java.util.Locale.getDefault().language.ifBlank { "es" }
+        val primaryReverse = runCatching {
+            primaryProvider.reverseGeocode(lat, lon, langTag, context)
+        }.getOrNull()
+        if (primaryReverse != null && primaryReverse.first.isNotBlank()) {
+            return@withContext primaryReverse
+        }
+
+        // 3. Respaldo mediante OpenStreetMap Nominatim Reverse
+        fallbackProvider.reverseGeocode(lat, lon, langTag, context)
+    }
+
+    private suspend fun reverseWithNominatimInternal(
+        lat: Double,
+        lon: Double,
+        language: String
+    ): Pair<String, String>? = withContext(Dispatchers.IO) {
         try {
             val url = "https://nominatim.openstreetmap.org/reverse".toHttpUrlOrNull()
                 ?.newBuilder()
@@ -476,7 +602,7 @@ object NominatimService {
                 ?.addQueryParameter("lon", lon.toString())
                 ?.addQueryParameter("format", "jsonv2")
                 ?.addQueryParameter("addressdetails", "1")
-                ?.addQueryParameter("accept-language", "es")
+                ?.addQueryParameter("accept-language", language.ifBlank { "es" })
                 ?.build() ?: return@withContext null
 
             val request = Request.Builder()
