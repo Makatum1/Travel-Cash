@@ -32,7 +32,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -1027,11 +1029,55 @@ fun IncomeModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (existingIncome != null && onDeleteIncome != null) {
+                        var showDeleteIncomeConfirm by remember { mutableStateOf(false) }
+                        if (showDeleteIncomeConfirm) {
+                            val delTitle = when (currentLang) {
+                                AppLanguage.ES -> "Eliminar aportación"
+                                AppLanguage.EN -> "Delete pot contribution"
+                                AppLanguage.FR -> "Supprimer l'apport"
+                                AppLanguage.IT -> "Elimina contributo"
+                                AppLanguage.ZH -> "删除公账存入"
+                                AppLanguage.NL -> "Bijdrage verwijderen"
+                                AppLanguage.DE -> "Beitrag löschen"
+                                AppLanguage.PL -> "Usuń wpłatę"
+                                AppLanguage.PT -> "Eliminar depósito"
+                            }
+                            val delMsg = when (currentLang) {
+                                AppLanguage.ES -> "¿Seguro que deseas eliminar esta aportación al bote?"
+                                AppLanguage.EN -> "Are you sure you want to delete this pot contribution?"
+                                AppLanguage.FR -> "Voulez-vous vraiment supprimer cet apport à la cagnotte ?"
+                                AppLanguage.IT -> "Sei sicuro di voler eliminare questo contributo alla cassa?"
+                                AppLanguage.ZH -> "确定要删除这笔公账存入记录吗？"
+                                AppLanguage.NL -> "Weet je zeker dat je deze potbijdrage wilt verwijderen?"
+                                AppLanguage.DE -> "Möchten Sie diesen Kassenbeitrag wirklich löschen?"
+                                AppLanguage.PL -> "Czy na pewno chcesz usunąć tę wpłatę do budżetu?"
+                                AppLanguage.PT -> "Tem a certeza de que deseja eliminar este depósito?"
+                            }
+                            AlertDialog(
+                                onDismissRequest = { showDeleteIncomeConfirm = false },
+                                title = { Text(delTitle, fontWeight = FontWeight.Bold) },
+                                text = { Text(delMsg) },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            showDeleteIncomeConfirm = false
+                                            onDeleteIncome(existingIncome.id)
+                                            onDismiss()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                                    ) {
+                                        Text(texts.deleteBtn, fontWeight = FontWeight.Bold)
+                                    }
+                                },
+                                dismissButton = {
+                                    OutlinedButton(onClick = { showDeleteIncomeConfirm = false }) {
+                                        Text(texts.cancel)
+                                    }
+                                }
+                            )
+                        }
                         OutlinedButton(
-                            onClick = {
-                                onDeleteIncome(existingIncome.id)
-                                onDismiss()
-                            },
+                            onClick = { showDeleteIncomeConfirm = true },
                             modifier = Modifier.height(48.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
                             border = BorderStroke(1.dp, Color(0xFFEF4444)),

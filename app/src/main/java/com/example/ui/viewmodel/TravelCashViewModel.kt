@@ -391,18 +391,6 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                     _showBackupOverdueReminder.value = true
                 }
             }
-            // Asegurar que si existe el viaje de prueba (Viaje a Roma), el gasto del restaurante tenga la imagen de ejemplo
-            try {
-                val romaTrip = allTrips.find { it.title.contains("Roma", ignoreCase = true) }
-                if (romaTrip != null) {
-                    val romaExps = dao.getAllExpensesOnce().filter { it.tripId == romaTrip.id }
-                    val trattoriaExp = romaExps.find { (it.placeName.contains("Coliseo", ignoreCase = true) || it.notes.contains("Trattoria", ignoreCase = true)) && it.photos.isEmpty() }
-                    if (trattoriaExp != null) {
-                        val receiptUri = com.example.util.SampleReceiptGenerator.getOrCreateSampleReceipt(getApplication())
-                        repository.updateExpense(trattoriaExp.copy(photos = listOf(receiptUri)))
-                    }
-                }
-            } catch (_: Exception) {}
         }
     }
 
@@ -1136,6 +1124,28 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteParticipant(participant: ParticipantEntity) {
         val lang = _language.value
         viewModelScope.launch {
+            val tripExpenses = repository.getAllExpensesOnce().filter { it.tripId == participant.tripId }
+            val tripIncomes = repository.getAllIncomesOnce().filter { it.tripId == participant.tripId }
+            val hasRecords = tripExpenses.any { exp ->
+                exp.paidById == participant.id || exp.splits.any { it.participantId == participant.id }
+            } || tripIncomes.any { inc ->
+                inc.contributions.any { it.participantId == participant.id }
+            }
+            if (hasRecords) {
+                val blockedMsg = when (lang) {
+                    AppLanguage.ES -> "No se puede eliminar a \"${participant.name}\" sin reasignar sus gastos o aportaciones"
+                    AppLanguage.EN -> "Cannot delete \"${participant.name}\" without reassigning their expenses or contributions"
+                    AppLanguage.FR -> "Impossible de supprimer « ${participant.name} » sans réaffecter ses dépenses ou apports"
+                    AppLanguage.IT -> "Impossibile eliminare \"${participant.name}\" senza riassegnare spese o contributi"
+                    AppLanguage.ZH -> "无法在未重新分配支出或公账注入的情况下删除 \"${participant.name}\""
+                    AppLanguage.NL -> "Kan \"${participant.name}\" niet verwijderen zonder uitgaven of bijdragen opnieuw toe te wijzen"
+                    AppLanguage.DE -> "„${participant.name}“ kann nicht gelöscht werden, ohne Ausgaben oder Beiträge neu zuzuweisen"
+                    AppLanguage.PL -> "Nie można usunąć „${participant.name}” bez ponownego przypisania wydatków lub wpłat"
+                    AppLanguage.PT -> "Não é possível eliminar \"${participant.name}\" sem reatribuir as suas despesas ou contribuições"
+                }
+                showToast(blockedMsg, isError = true)
+                return@launch
+            }
             repository.deleteParticipant(participant.id)
             val msg = when (lang) {
                 AppLanguage.ES -> "Participante \"${participant.name}\" eliminado"
@@ -1147,6 +1157,81 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                 AppLanguage.DE -> "Teilnehmer „${participant.name}“ gelöscht"
                 AppLanguage.PL -> "Uczestnik „${participant.name}” usunięty"
                 AppLanguage.PT -> "Participante \"${participant.name}\" eliminado"
+            }
+            showToast(msg)
+        }
+    }
+
+    fun reassignAndDeleteParticipant(participant: ParticipantEntity, targetParticipantId: String) {
+        if (participant.id == targetParticipantId) return
+        val lang = _language.value
+        viewModelScope.launch {
+            val tripExpenses = repository.getAllExpensesOnce().filter { it.tripId == participant.tripId }
+            val tripIncomes = repository.getAllIncomesOnce().filter { it.tripId == participant.tripId }
+
+            val updatedExpenses = tripExpenses.mapNotNull { exp ->
+                val touchesPayer = exp.paidById == participant.id
+                val touchesSplits = exp.splits.any { it.participantId == participant.id }
+                if (!touchesPayer && !touchesSplits) return@mapNotNull null
+
+                val newPaidBy = if (touchesPayer) targetParticipantId else exp.paidById
+                val mergedSplits = if (!touchesSplits) {
+                    exp.splits
+                } else {
+                    val byPart = linkedMapOf<String, ExpenseSplit>()
+                    exp.splits.forEach { split ->
+                        val pid = if (split.participantId == participant.id) targetParticipantId else split.participantId
+                        val existing = byPart[pid]
+                        if (existing == null) {
+                            byPart[pid] = split.copy(participantId = pid)
+                        } else {
+                            byPart[pid] = existing.copy(
+                                amount = existing.amount + split.amount,
+                                percentage = existing.percentage + split.percentage
+                            )
+                        }
+                    }
+                    byPart.values.toList()
+                }
+                exp.copy(paidById = newPaidBy, splits = mergedSplits)
+            }
+
+            val updatedIncomes = tripIncomes.mapNotNull { inc ->
+                val touchesInc = inc.contributions.any { it.participantId == participant.id }
+                if (!touchesInc) return@mapNotNull null
+
+                val byPart = linkedMapOf<String, IncomeContribution>()
+                inc.contributions.forEach { contrib ->
+                    val pid = if (contrib.participantId == participant.id) targetParticipantId else contrib.participantId
+                    val existing = byPart[pid]
+                    if (existing == null) {
+                        byPart[pid] = contrib.copy(participantId = pid)
+                    } else {
+                        val combinedDiscount = when {
+                            existing.debtDiscount != null || contrib.debtDiscount != null ->
+                                (existing.debtDiscount ?: 0.0) + (contrib.debtDiscount ?: 0.0)
+                            else -> null
+                        }
+                        byPart[pid] = existing.copy(
+                            amount = existing.amount + contrib.amount,
+                            debtDiscount = combinedDiscount
+                        )
+                    }
+                }
+                inc.copy(contributions = byPart.values.toList())
+            }
+
+            repository.reassignAndDeleteParticipant(participant.id, updatedExpenses, updatedIncomes)
+            val msg = when (lang) {
+                AppLanguage.ES -> "Historial reasignado y participante \"${participant.name}\" eliminado"
+                AppLanguage.EN -> "Records reassigned and \"${participant.name}\" deleted"
+                AppLanguage.FR -> "Historique réaffecté et « ${participant.name} » supprimé"
+                AppLanguage.IT -> "Dati riassegnati e \"${participant.name}\" eliminato"
+                AppLanguage.ZH -> "记录已重新分配，\"${participant.name}\" 已删除"
+                AppLanguage.NL -> "Gegevens opnieuw toegewezen en \"${participant.name}\" verwijderd"
+                AppLanguage.DE -> "Einträge neu zugewiesen und „${participant.name}“ gelöscht"
+                AppLanguage.PL -> "Historia przypisana ponownie i „${participant.name}” usunięty"
+                AppLanguage.PT -> "Registos reatribuídos e \"${participant.name}\" eliminado"
             }
             showToast(msg)
         }
@@ -1509,9 +1594,22 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private val _pendingImportPreview = MutableStateFlow<List<TripPackage>?>(null)
+    val pendingImportPreview: StateFlow<List<TripPackage>?> = _pendingImportPreview.asStateFlow()
+
+    fun confirmPendingImport() {
+        val packages = _pendingImportPreview.value ?: return
+        _pendingImportPreview.value = null
+        processZipImport(packages)
+    }
+
+    fun cancelPendingImport() {
+        _pendingImportPreview.value = null
+    }
+
     private suspend fun importTripsFromBytesInternal(bytes: ByteArray, lang: AppLanguage) {
         val packages = withContext(Dispatchers.IO) {
-            ExportImportManager.readTripsFromBytes(bytes)
+            ExportImportManager.readTripsFromBytes(bytes, getApplication())
         }
         if (packages.isEmpty()) {
             val noTripsMsg = when (lang) {
@@ -1527,7 +1625,7 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
             }
             showToast(noTripsMsg, isError = true)
         } else {
-            processZipImport(packages)
+            _pendingImportPreview.value = packages
         }
     }
 
@@ -1583,7 +1681,10 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val existingTrips = repository.getAllTripsOnce().toMutableList()
             val duplicates = mutableListOf<DuplicateTripCandidate>()
-            var newlyImportedCount = 0
+            val tripsToInsert = mutableListOf<TripEntity>()
+            val partsToInsert = mutableListOf<ParticipantEntity>()
+            val expsToInsert = mutableListOf<ExpenseEntity>()
+            val incsToInsert = mutableListOf<IncomeEntity>()
 
             packages.forEach { pkg ->
                 val normalizedTitle = ExportImportManager.normalizeTripName(pkg.trip.title)
@@ -1596,18 +1697,26 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                     val newTripId = "trip-${UUID.randomUUID().toString().take(8)}"
                     val remapped = remapTripPackage(pkg, newTripId)
 
-                    repository.insertTrip(remapped.trip)
-                    repository.insertParticipants(remapped.participants)
-                    repository.insertExpenses(remapped.expenses)
-                    repository.insertIncomes(remapped.incomes)
+                    tripsToInsert.add(remapped.trip)
+                    partsToInsert.addAll(remapped.participants)
+                    expsToInsert.addAll(remapped.expenses)
+                    incsToInsert.addAll(remapped.incomes)
                     existingTrips.add(remapped.trip)
-                    newlyImportedCount++
-
-                    if (_activeTripId.value == null) {
-                        setActiveTripId(newTripId)
-                    }
                 }
             }
+
+            if (tripsToInsert.isNotEmpty()) {
+                repository.insertTripPackagesAtomic(
+                    trips = tripsToInsert,
+                    participants = partsToInsert,
+                    expenses = expsToInsert,
+                    incomes = incsToInsert
+                )
+                if (_activeTripId.value == null) {
+                    setActiveTripId(tripsToInsert.first().id)
+                }
+            }
+            val newlyImportedCount = tripsToInsert.size
 
             val lang = _language.value
             if (duplicates.isNotEmpty()) {
@@ -1657,11 +1766,13 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                 DuplicateResolutionAction.OVERWRITE -> {
                     val remapped = remapTripPackage(candidate.imported, targetTripId)
 
-                    repository.deleteCompleteTrip(targetTripId)
-                    repository.insertTrip(remapped.trip)
-                    repository.insertParticipants(remapped.participants)
-                    repository.insertExpenses(remapped.expenses)
-                    repository.insertIncomes(remapped.incomes)
+                    repository.overwriteTripAtomic(
+                        targetTripId = targetTripId,
+                        trip = remapped.trip,
+                        participants = remapped.participants,
+                        expenses = remapped.expenses,
+                        incomes = remapped.incomes
+                    )
 
                     val overwrittenMsg = when (lang) {
                         AppLanguage.ES -> "Viaje \"${remapped.trip.title}\" sustituido"
@@ -1690,17 +1801,13 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                         importedPackage = candidate.imported
                     )
 
-                    delta.updatedTrip?.let { repository.updateTrip(it) }
-                    delta.updatedParticipants.forEach { repository.updateParticipant(it) }
-                    if (delta.newParticipants.isNotEmpty()) {
-                        repository.insertParticipants(delta.newParticipants)
-                    }
-                    if (delta.newExpenses.isNotEmpty()) {
-                        repository.insertExpenses(delta.newExpenses)
-                    }
-                    if (delta.newIncomes.isNotEmpty()) {
-                        repository.insertIncomes(delta.newIncomes)
-                    }
+                    repository.mergeTripAtomic(
+                        updatedTrip = delta.updatedTrip,
+                        updatedParticipants = delta.updatedParticipants,
+                        newParticipants = delta.newParticipants,
+                        newExpenses = delta.newExpenses,
+                        newIncomes = delta.newIncomes
+                    )
 
                     val added = delta.totalAddedItems
                     val mergedMsg = when (lang) {

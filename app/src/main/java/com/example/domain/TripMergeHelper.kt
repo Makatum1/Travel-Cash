@@ -81,15 +81,26 @@ object TripMergeHelper {
             }
         }
 
-        // 3. Añadir gastos que falten (comparando por ID o por firma semántica)
+        // 3. Añadir gastos que falten (comparando por ID o por conteo 1-a-1 de firma semántica,
+        // para no descartar gastos legítimos idénticos como dos cafés iguales en el mismo día)
         val existingExpIds = existingExpenses.map { it.id }.toSet()
-        val existingExpSignatures = existingExpenses.map { expenseSignature(it) }.toSet()
+        val remainingExpSigCounts = existingExpenses
+            .groupingBy { expenseSignature(it) }
+            .eachCount()
+            .toMutableMap()
         val newExpenses = mutableListOf<ExpenseEntity>()
 
         importedPackage.expenses.forEach { impExp ->
-            val alreadyPresent = impExp.id in existingExpIds ||
-                expenseSignature(impExp) in existingExpSignatures
-            if (!alreadyPresent) {
+            val sig = expenseSignature(impExp)
+            if (impExp.id in existingExpIds) {
+                val cur = remainingExpSigCounts[sig] ?: 0
+                if (cur > 0) remainingExpSigCounts[sig] = cur - 1
+                return@forEach
+            }
+            val remaining = remainingExpSigCounts[sig] ?: 0
+            if (remaining > 0) {
+                remainingExpSigCounts[sig] = remaining - 1
+            } else {
                 val newExpId = "exp-${UUID.randomUUID().toString().take(8)}"
                 val remappedPaidBy = if (impExp.paidById == DebtCalculator.BOTE_COMUN_ID) {
                     DebtCalculator.BOTE_COMUN_ID
@@ -114,15 +125,25 @@ object TripMergeHelper {
             }
         }
 
-        // 4. Añadir aportaciones al bote que falten
+        // 4. Añadir aportaciones al bote que falten (conteo 1-a-1)
         val existingIncIds = existingIncomes.map { it.id }.toSet()
-        val existingIncSignatures = existingIncomes.map { incomeSignature(it) }.toSet()
+        val remainingIncSigCounts = existingIncomes
+            .groupingBy { incomeSignature(it) }
+            .eachCount()
+            .toMutableMap()
         val newIncomes = mutableListOf<IncomeEntity>()
 
         importedPackage.incomes.forEach { impInc ->
-            val alreadyPresent = impInc.id in existingIncIds ||
-                incomeSignature(impInc) in existingIncSignatures
-            if (!alreadyPresent) {
+            val sig = incomeSignature(impInc)
+            if (impInc.id in existingIncIds) {
+                val cur = remainingIncSigCounts[sig] ?: 0
+                if (cur > 0) remainingIncSigCounts[sig] = cur - 1
+                return@forEach
+            }
+            val remaining = remainingIncSigCounts[sig] ?: 0
+            if (remaining > 0) {
+                remainingIncSigCounts[sig] = remaining - 1
+            } else {
                 val newIncId = "inc-${UUID.randomUUID().toString().take(8)}"
                 val remappedContribs = impInc.contributions.map { c ->
                     c.copy(participantId = participantIdMap[c.participantId] ?: c.participantId)

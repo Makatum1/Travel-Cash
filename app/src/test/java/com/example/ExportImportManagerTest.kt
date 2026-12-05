@@ -257,4 +257,71 @@ class ExportImportManagerTest {
         }
         ExportImportManager.readTripsFromBytes(baos.toByteArray())
     }
+
+    @Test
+    fun `zip export and import roundtrips local photos and receipts`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val sampleBytes = byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x05)
+        val receiptFile = java.io.File(context.cacheDir, "test_receipt.jpg").apply {
+            writeBytes(sampleBytes)
+        }
+        val avatarFile = java.io.File(context.cacheDir, "test_avatar.png").apply {
+            writeBytes(byteArrayOf(0x09, 0x08, 0x07))
+        }
+        try {
+            val (trips, parts, expsAndIncs) = sampleData()
+            val trip1 = trips.first()
+            val trip1Parts = parts.filter { it.tripId == trip1.id }.mapIndexed { idx, p ->
+                if (idx == 0) p.copy(photoUri = android.net.Uri.fromFile(avatarFile).toString()) else p
+            }
+            val trip1Exps = expsAndIncs.first.filter { it.tripId == trip1.id }.mapIndexed { idx, e ->
+                if (idx == 0) e.copy(photos = listOf(android.net.Uri.fromFile(receiptFile).toString())) else e
+            }
+            val trip1Incs = expsAndIncs.second.filter { it.tripId == trip1.id }
+
+            val baos = ByteArrayOutputStream()
+            ExportImportManager.writeTripsToZip(
+                outputStream = baos,
+                tripsToExport = listOf(trip1),
+                allParticipants = trip1Parts,
+                allExpenses = trip1Exps,
+                allIncomes = trip1Incs,
+                context = context
+            )
+
+            val restored = ExportImportManager.readTripsFromBytes(baos.toByteArray(), context)
+            assertEquals(1, restored.size)
+            val restoredAvatarUri = restored[0].participants[0].photoUri
+            val restoredReceiptUri = restored[0].expenses[0].photos.firstOrNull()
+            assertTrue(restoredAvatarUri != null && restoredAvatarUri.contains("imported_media"))
+            assertTrue(restoredReceiptUri != null && restoredReceiptUri.contains("imported_media"))
+
+            val restoredReceiptFile = java.io.File(android.net.Uri.parse(restoredReceiptUri).path!!)
+            assertTrue(restoredReceiptFile.exists())
+            assertTrue(sampleBytes.contentEquals(restoredReceiptFile.readBytes()))
+        } finally {
+            receiptFile.delete()
+            avatarFile.delete()
+        }
+    }
+
+    @Test
+    fun `legacy zip without media folder imports cleanly with context`() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val (trips, parts, expsAndIncs) = sampleData()
+        val trip1 = trips.first()
+        val baos = ByteArrayOutputStream()
+        ExportImportManager.writeTripsToZip(
+            outputStream = baos,
+            tripsToExport = listOf(trip1),
+            allParticipants = parts.filter { it.tripId == trip1.id },
+            allExpenses = expsAndIncs.first.filter { it.tripId == trip1.id },
+            allIncomes = expsAndIncs.second.filter { it.tripId == trip1.id },
+            context = null
+        )
+
+        val restored = ExportImportManager.readTripsFromBytes(baos.toByteArray(), context)
+        assertEquals(1, restored.size)
+        assertEquals(trip1.title, restored[0].trip.title)
+    }
 }

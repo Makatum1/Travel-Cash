@@ -133,4 +133,55 @@ class TripMergeHelperTest {
         assertEquals("local-trip-1", delta.newIncomes[0].tripId)
         assertEquals(3, delta.totalAddedItems)
     }
+
+    @Test
+    fun `mergeMissingTripData preserves second legitimate identical expense`() {
+        val existingTrip = TripEntity("local-trip-1", "Lisboa", "2026-07-01", "2026-07-03", null, "EUR")
+        val importedTrip = TripEntity("cloud-trip-1", "Lisboa", "2026-07-01", "2026-07-03", null, "EUR")
+        val localP1 = ParticipantEntity("local-p1", "local-trip-1", "Ana", "#0066FF")
+        val cloudP1 = ParticipantEntity("cloud-p1", "cloud-trip-1", "Ana", "#0066FF")
+
+        val coffee1Local = ExpenseEntity(
+            id = "e-local-1",
+            tripId = "local-trip-1",
+            amount = 3.5,
+            currency = "EUR",
+            amountInBaseCurrency = 3.5,
+            exchangeRate = 1.0,
+            category = "Comida",
+            date = "2026-07-01",
+            paymentMethod = "Efectivo",
+            notes = "Café",
+            paidById = "local-p1",
+            splits = listOf(ExpenseSplit("s1", "e-local-1", "local-p1", 3.5, 100.0))
+        )
+        val coffee1Cloud = coffee1Local.copy(
+            id = "e-cloud-1",
+            tripId = "cloud-trip-1",
+            paidById = "cloud-p1",
+            splits = listOf(ExpenseSplit("sc1", "e-cloud-1", "cloud-p1", 3.5, 100.0))
+        )
+        val coffee2Cloud = coffee1Local.copy(
+            id = "e-cloud-2",
+            tripId = "cloud-trip-1",
+            paidById = "cloud-p1",
+            splits = listOf(ExpenseSplit("sc2", "e-cloud-2", "cloud-p1", 3.5, 100.0))
+        )
+
+        val delta = TripMergeHelper.mergeMissingTripData(
+            existingTrip = existingTrip,
+            existingParticipants = listOf(localP1),
+            existingExpenses = listOf(coffee1Local),
+            existingIncomes = emptyList(),
+            importedPackage = TripPackage(
+                trip = importedTrip,
+                participants = listOf(cloudP1),
+                expenses = listOf(coffee1Cloud, coffee2Cloud),
+                incomes = emptyList()
+            )
+        )
+
+        assertEquals(1, delta.newExpenses.size)
+        assertEquals(3.5, delta.newExpenses[0].amount, 0.001)
+    }
 }

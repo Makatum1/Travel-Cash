@@ -108,28 +108,81 @@ object ExportImportManager {
         }
     }
 
+    private const val ZIP_MEDIA_PREFIX = "zip_media://"
+    private const val MAX_MEDIA_ENTRY_BYTES: Long = 20L * 1024 * 1024 // 20 MB por foto/tique
+
     /**
      * Exporta uno o varios viajes dentro de un archivo .zip.
-     * Si se eligen todos, agrupa todos los .json dentro de ese ZIP.
-     * Si se elige uno, el ZIP contendrá solo ese JSON.
+     * Si se proporciona [context], empaqueta también las fotos y tiques accesibles dentro de media/.
      */
     fun writeTripsToZip(
         outputStream: OutputStream,
         tripsToExport: List<TripEntity>,
         allParticipants: List<ParticipantEntity>,
         allExpenses: List<ExpenseEntity>,
-        allIncomes: List<IncomeEntity>
+        allIncomes: List<IncomeEntity>,
+        context: Context? = null
     ) {
         if (tripsToExport.isEmpty()) return
         val baos = ByteArrayOutputStream()
         val usedNames = mutableSetOf<String>()
+        val bundledUriToZipPath = mutableMapOf<String, String>()
+        var mediaCounter = 1
+
+        fun bundleMediaUriIfPossible(uriStr: String?, zipOut: ZipOutputStream): String? {
+            if (uriStr.isNullOrBlank()) return uriStr
+            if (context == null) return uriStr
+            bundledUriToZipPath[uriStr]?.let { return "$ZIP_MEDIA_PREFIX$it" }
+
+            val mediaBytes = runCatching {
+                openAttachmentInputStream(context, uriStr)?.use { input ->
+                    val imgBaos = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0L
+                    var read: Int
+                    while (input.read(buf).also { read = it } != -1) {
+                        total += read
+                        if (total > MAX_MEDIA_ENTRY_BYTES) return@use null
+                        imgBaos.write(buf, 0, read)
+                    }
+                    imgBaos.toByteArray()
+                }
+            }.getOrNull() ?: return uriStr
+
+            if (mediaBytes.isEmpty()) return uriStr
+
+            val ext = guessMediaExtension(context, uriStr)
+            val entryPath = "media/img_${mediaCounter++}.$ext"
+            runCatching {
+                zipOut.putNextEntry(ZipEntry(entryPath))
+                zipOut.write(mediaBytes)
+                zipOut.closeEntry()
+                bundledUriToZipPath[uriStr] = entryPath
+            }.onFailure {
+                return uriStr
+            }
+            return "$ZIP_MEDIA_PREFIX$entryPath"
+        }
+
         ZipOutputStream(baos).use { zipOut ->
             tripsToExport.forEach { trip ->
-                val parts = allParticipants.filter { it.tripId == trip.id }
-                val exps = allExpenses.filter { it.tripId == trip.id }
+                val mappedTrip = trip.copy(
+                    headerPhotoUri = bundleMediaUriIfPossible(trip.headerPhotoUri, zipOut)
+                )
+                val parts = allParticipants
+                    .filter { it.tripId == trip.id }
+                    .map { p -> p.copy(photoUri = bundleMediaUriIfPossible(p.photoUri, zipOut)) }
+                val exps = allExpenses
+                    .filter { it.tripId == trip.id }
+                    .map { e ->
+                        val mappedPhotos = e.photos.mapNotNull { photoUri ->
+                            bundleMediaUriIfPossible(photoUri, zipOut)
+                        }
+                        e.copy(photos = mappedPhotos)
+                    }
                 val incs = allIncomes.filter { it.tripId == trip.id }
                 val jsonContent = exportFullBackupJson(
-                    trips = listOf(trip),
+                    trips = listOf(mappedTrip),
                     participants = parts,
                     expenses = exps,
                     incomes = incs
@@ -151,6 +204,16 @@ object ExportImportManager {
         outputStream.flush()
     }
 
+    private fun guessMediaExtension(context: Context, uriStr: String): String {
+        val uri = Uri.parse(uriStr)
+        val mime = if (uri.scheme == "content") context.contentResolver.getType(uri) else null
+        val fromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        if (!fromMime.isNullOrBlank()) return fromMime.lowercase(Locale.ROOT)
+        val rawPath = uri.path ?: uriStr
+        val ext = rawPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return if (ext in setOf("jpg", "jpeg", "png", "webp")) ext else "jpg"
+    }
+
     private const val MAX_IMPORT_FILE_BYTES: Long = 100L * 1024 * 1024 // 100 MB
     private const val MAX_ZIP_ENTRIES: Int = 5000
     private const val MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES: Long = 50L * 1024 * 1024 // 50 MB por archivo
@@ -158,9 +221,9 @@ object ExportImportManager {
 
     /**
      * Lee un archivo .zip o .json desde un InputStream respetando el límite máximo de tamaño
-     * y extrae todos los paquetes de viajes.
+     * y extrae todos los paquetes de viajes (incluyendo fotos/tiques si se pasa [context]).
      */
-    fun readTripsFromZip(inputStream: InputStream): List<TripPackage> {
+    fun readTripsFromZip(inputStream: InputStream, context: Context? = null): List<TripPackage> {
         val baos = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var totalRead = 0L
@@ -172,15 +235,15 @@ object ExportImportManager {
             }
             baos.write(buffer, 0, n)
         }
-        return readTripsFromBytes(baos.toByteArray())
+        return readTripsFromBytes(baos.toByteArray(), context)
     }
 
     /**
-     * Detecta automáticamente si los bytes corresponden a un archivo .zip (con uno o varios .json dentro)
+     * Detecta automáticamente si los bytes corresponden a un archivo .zip (con uno o varios .json y media/)
      * o a un archivo .json individual exportado directamente desde un viaje, y extrae todos los viajes válidos.
      * Incluye protección frente a Zip Bomb, exceso de entradas y Zip Slip.
      */
-    fun readTripsFromBytes(bytes: ByteArray): List<TripPackage> {
+    fun readTripsFromBytes(bytes: ByteArray, context: Context? = null): List<TripPackage> {
         if (bytes.isEmpty()) return emptyList()
         if (bytes.size.toLong() > MAX_IMPORT_FILE_BYTES) {
             throw SecurityException("El archivo supera el límite máximo permitido de importación.")
@@ -189,6 +252,10 @@ object ExportImportManager {
         val isZipHeader = bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
 
         if (isZipHeader) {
+            val jsonEntries = mutableListOf<String>()
+            val restoredMediaMap = mutableMapOf<String, String>()
+            val mediaDir = context?.let { File(it.filesDir, "imported_media").apply { mkdirs() } }
+
             ZipInputStream(ByteArrayInputStream(bytes)).use { zipIn ->
                 val buffer = ByteArray(8192)
                 var entry = zipIn.nextEntry
@@ -222,21 +289,42 @@ object ExportImportManager {
                             }
                             entryBaos.write(buffer, 0, read)
                         }
-                        val rawText = entryBaos.toString(Charsets.UTF_8.name())
-                            .trimStart('\uFEFF')
-                            .trim()
-                        val looksLikeJson = entryName.endsWith(".json", ignoreCase = true) ||
-                            entryName.endsWith(".txt", ignoreCase = true) ||
-                            rawText.startsWith("{") ||
-                            rawText.startsWith("[")
-                        if (looksLikeJson && rawText.isNotEmpty()) {
-                            runCatching {
-                                results.addAll(extractPackagesFromJson(rawText))
+
+                        if (entryName.startsWith("media/", ignoreCase = true)) {
+                            if (mediaDir != null && entryBytes <= MAX_MEDIA_ENTRY_BYTES) {
+                                val cleanFileName = entryName.substringAfterLast('/')
+                                    .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                                    .ifBlank { "img.jpg" }
+                                val destFile = File(mediaDir, "${UUID.randomUUID().toString().take(8)}_$cleanFileName")
+                                runCatching {
+                                    destFile.writeBytes(entryBaos.toByteArray())
+                                    restoredMediaMap["$ZIP_MEDIA_PREFIX$entryName"] = Uri.fromFile(destFile).toString()
+                                }
+                            }
+                        } else {
+                            val rawText = entryBaos.toString(Charsets.UTF_8.name())
+                                .trimStart('\uFEFF')
+                                .trim()
+                            val looksLikeJson = entryName.endsWith(".json", ignoreCase = true) ||
+                                entryName.endsWith(".txt", ignoreCase = true) ||
+                                rawText.startsWith("{") ||
+                                rawText.startsWith("[")
+                            if (looksLikeJson && rawText.isNotEmpty()) {
+                                jsonEntries.add(rawText)
                             }
                         }
                     }
                     zipIn.closeEntry()
                     entry = zipIn.nextEntry
+                }
+            }
+
+            jsonEntries.forEach { rawJson ->
+                runCatching {
+                    val pkgs = extractPackagesFromJson(rawJson)
+                    pkgs.forEach { pkg ->
+                        results.add(remapPackageMedia(pkg, restoredMediaMap))
+                    }
                 }
             }
         }
@@ -251,6 +339,25 @@ object ExportImportManager {
         }
 
         return results
+    }
+
+    private fun remapPackageMedia(
+        pkg: TripPackage,
+        restoredMediaMap: Map<String, String>
+    ): TripPackage {
+        if (restoredMediaMap.isEmpty()) return pkg
+        fun mapUri(uri: String?): String? {
+            if (uri.isNullOrBlank()) return uri
+            return restoredMediaMap[uri] ?: if (uri.startsWith(ZIP_MEDIA_PREFIX)) null else uri
+        }
+        return TripPackage(
+            trip = pkg.trip.copy(headerPhotoUri = mapUri(pkg.trip.headerPhotoUri)),
+            participants = pkg.participants.map { it.copy(photoUri = mapUri(it.photoUri)) },
+            expenses = pkg.expenses.map { e ->
+                e.copy(photos = e.photos.mapNotNull { mapUri(it) })
+            },
+            incomes = pkg.incomes
+        )
     }
 
     private fun extractPackagesFromJson(rawJson: String): List<TripPackage> {

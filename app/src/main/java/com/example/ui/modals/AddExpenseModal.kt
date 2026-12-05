@@ -367,6 +367,7 @@ fun AddExpenseModal(
         mutableStateOf(existingExpense?.photos ?: emptyList())
     }
     var previewReceiptUri by remember { mutableStateOf<String?>(null) }
+    var showDeleteExpenseConfirm by remember { mutableStateOf(false) }
 
     // Estado de división (Splits)
     var splitMode by remember(existingExpense?.id) {
@@ -1829,10 +1830,7 @@ fun AddExpenseModal(
                 ) {
                     if (existingExpense != null) {
                         OutlinedButton(
-                            onClick = {
-                                onDeleteExpense(existingExpense.id)
-                                onDismiss()
-                            },
+                            onClick = { showDeleteExpenseConfirm = true },
                             modifier = Modifier.height(48.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralRed),
                             border = BorderStroke(1.dp, CoralRed),
@@ -2047,6 +2045,56 @@ fun AddExpenseModal(
     }
 
     // Diálogo para ponerle un nombre personalizado al botón "General" solo para este gasto (volviendo a "General" en otros gastos)
+    if (showDeleteExpenseConfirm && existingExpense != null) {
+        val delTitle = when (currentLang) {
+            AppLanguage.ES -> "Eliminar gasto"
+            AppLanguage.EN -> "Delete expense"
+            AppLanguage.FR -> "Supprimer la dépense"
+            AppLanguage.IT -> "Elimina spesa"
+            AppLanguage.ZH -> "删除支出"
+            AppLanguage.NL -> "Uitgave verwijderen"
+            AppLanguage.DE -> "Ausgabe löschen"
+            AppLanguage.PL -> "Usuń wydatek"
+            AppLanguage.PT -> "Eliminar despesa"
+        }
+        val delMsg = when (currentLang) {
+            AppLanguage.ES -> "¿Seguro que deseas eliminar este gasto? Esta acción no se puede deshacer."
+            AppLanguage.EN -> "Are you sure you want to delete this expense? This action cannot be undone."
+            AppLanguage.FR -> "Voulez-vous vraiment supprimer cette dépense ? Cette action est irréversible."
+            AppLanguage.IT -> "Sei sicuro di voler eliminare questa spesa? L'azione non può essere annullata."
+            AppLanguage.ZH -> "确定要删除这笔支出吗？此操作无法撤销。"
+            AppLanguage.NL -> "Weet je zeker dat je deze uitgave wilt verwijderen? Dit kan niet ongedaan worden gemaakt."
+            AppLanguage.DE -> "Möchten Sie diese Ausgabe wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden."
+            AppLanguage.PL -> "Czy na pewno chcesz usunąć ten wydatek? Tej operacji nie można cofnąć."
+            AppLanguage.PT -> "Tem a certeza de que deseja eliminar esta despesa? Esta ação não pode ser anulada."
+        }
+        AlertDialog(
+            onDismissRequest = { showDeleteExpenseConfirm = false },
+            containerColor = Color.White,
+            titleContentColor = OceanNavy,
+            textContentColor = Color(0xFF334155),
+            title = { Text(delTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(delMsg) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteExpenseConfirm = false
+                        onDeleteExpense(existingExpense.id)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed)
+                ) {
+                    Text(texts.deleteBtn, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDeleteExpenseConfirm = false }) {
+                    Text(texts.cancel)
+                }
+            }
+        )
+    }
+
     if (showRenameGeneralDialog) {
         val renameDialogTitle = when (currentLang) {
             AppLanguage.ES -> "Personalizar botón General"

@@ -47,6 +47,35 @@ class TravelCashRepository(private val dao: TravelCashDao) {
     suspend fun getAllExpensesOnce(): List<ExpenseEntity> = dao.getAllExpensesOnce()
     suspend fun getAllIncomesOnce(): List<IncomeEntity> = dao.getAllIncomesOnce()
 
+    suspend fun insertTripPackagesAtomic(
+        trips: List<TripEntity>,
+        participants: List<ParticipantEntity>,
+        expenses: List<ExpenseEntity>,
+        incomes: List<IncomeEntity>
+    ) = dao.upsertBackupData(trips, participants, expenses, incomes)
+
+    suspend fun overwriteTripAtomic(
+        targetTripId: String,
+        trip: TripEntity,
+        participants: List<ParticipantEntity>,
+        expenses: List<ExpenseEntity>,
+        incomes: List<IncomeEntity>
+    ) = dao.overwriteTripAtomic(targetTripId, trip, participants, expenses, incomes)
+
+    suspend fun mergeTripAtomic(
+        updatedTrip: TripEntity?,
+        updatedParticipants: List<ParticipantEntity>,
+        newParticipants: List<ParticipantEntity>,
+        newExpenses: List<ExpenseEntity>,
+        newIncomes: List<IncomeEntity>
+    ) = dao.mergeTripAtomic(updatedTrip, updatedParticipants, newParticipants, newExpenses, newIncomes)
+
+    suspend fun reassignAndDeleteParticipant(
+        oldParticipantId: String,
+        updatedExpenses: List<ExpenseEntity>,
+        updatedIncomes: List<IncomeEntity>
+    ) = dao.reassignAndDeleteParticipantAtomic(oldParticipantId, updatedExpenses, updatedIncomes)
+
     suspend fun restoreBackup(
         trips: List<TripEntity>,
         participants: List<ParticipantEntity>,

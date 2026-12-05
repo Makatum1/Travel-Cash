@@ -45,7 +45,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -107,6 +109,7 @@ fun SplitsTabScreen(
     onUpdateParticipantName: (ParticipantEntity, String) -> Unit,
     onParticipantAvatarClick: (ParticipantEntity) -> Unit,
     onDeleteParticipant: (ParticipantEntity) -> Unit,
+    onReassignAndDeleteParticipant: (ParticipantEntity, String) -> Unit = { _, _ -> },
     onAddIncomeClick: () -> Unit,
     onEditIncomeClick: (IncomeEntity) -> Unit,
     onDeleteIncomeClick: (String) -> Unit,
@@ -126,6 +129,9 @@ fun SplitsTabScreen(
     var expandedTransactionIndex by remember { mutableStateOf<Int?>(null) }
     var expandedParticipantId by remember { mutableStateOf<String?>(null) }
     var showSettleDebtsModal by remember { mutableStateOf(false) }
+    var incomePendingDeletion by remember { mutableStateOf<IncomeEntity?>(null) }
+    var participantPendingDeletion by remember { mutableStateOf<ParticipantEntity?>(null) }
+    var reassignTargetParticipantId by remember { mutableStateOf<String?>(null) }
 
     val settlementAccountsTitle = when (currentLang) {
         AppLanguage.ES -> "Liquidación de Cuentas"
@@ -529,9 +535,9 @@ fun SplitsTabScreen(
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
-                                                // Botón de eliminar (papelera)
+                                                // Botón de eliminar (papelera con confirmación)
                                                 IconButton(
-                                                    onClick = { onDeleteIncomeClick(inc.id) },
+                                                    onClick = { incomePendingDeletion = inc },
                                                     modifier = Modifier
                                                         .size(34.dp)
                                                         .testTag("delete_income_${inc.id}")
@@ -769,7 +775,11 @@ fun SplitsTabScreen(
                                             }
                                             if (participants.size > 1) {
                                                 IconButton(
-                                                    onClick = { onDeleteParticipant(p) },
+                                                    onClick = {
+                                                        val other = participants.firstOrNull { it.id != p.id }
+                                                        reassignTargetParticipantId = other?.id
+                                                        participantPendingDeletion = p
+                                                    },
                                                     modifier = Modifier.size(32.dp)
                                                 ) {
                                                     Icon(
@@ -804,6 +814,186 @@ fun SplitsTabScreen(
             onDismiss = { showSettleDebtsModal = false },
             onConfirmSettlement = onSettleDebt
         )
+    }
+
+    incomePendingDeletion?.let { inc ->
+        val delIncTitle = when (currentLang) {
+            AppLanguage.ES -> "Eliminar aportación"
+            AppLanguage.EN -> "Delete pot contribution"
+            AppLanguage.FR -> "Supprimer l'apport"
+            AppLanguage.IT -> "Elimina contributo"
+            AppLanguage.ZH -> "删除公账存入"
+            AppLanguage.NL -> "Bijdrage verwijderen"
+            AppLanguage.DE -> "Beitrag löschen"
+            AppLanguage.PL -> "Usuń wpłatę"
+            AppLanguage.PT -> "Eliminar depósito"
+        }
+        val delIncMsg = when (currentLang) {
+            AppLanguage.ES -> "¿Seguro que deseas eliminar \"${inc.description}\"?"
+            AppLanguage.EN -> "Are you sure you want to delete \"${inc.description}\"?"
+            AppLanguage.FR -> "Voulez-vous vraiment supprimer « ${inc.description} » ?"
+            AppLanguage.IT -> "Sei sicuro di voler eliminare \"${inc.description}\"?"
+            AppLanguage.ZH -> "确定要删除 \"${inc.description}\" 吗？"
+            AppLanguage.NL -> "Weet je zeker dat je \"${inc.description}\" wilt verwijderen?"
+            AppLanguage.DE -> "Möchten Sie „${inc.description}“ wirklich löschen?"
+            AppLanguage.PL -> "Czy na pewno chcesz usunąć „${inc.description}”?"
+            AppLanguage.PT -> "Tem a certeza de que deseja eliminar \"${inc.description}\"?"
+        }
+        AlertDialog(
+            onDismissRequest = { incomePendingDeletion = null },
+            title = { Text(delIncTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(delIncMsg) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteIncomeClick(inc.id)
+                        incomePendingDeletion = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed)
+                ) {
+                    Text(texts.deleteBtn, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { incomePendingDeletion = null }) {
+                    Text(texts.cancel)
+                }
+            }
+        )
+    }
+
+    participantPendingDeletion?.let { targetPart ->
+        val hasLinkedRecords = expenses.any { exp ->
+            exp.paidById == targetPart.id || exp.splits.any { it.participantId == targetPart.id }
+        } || incomes.any { inc ->
+            inc.contributions.any { it.participantId == targetPart.id }
+        }
+        val otherParticipants = participants.filter { it.id != targetPart.id }
+
+        if (!hasLinkedRecords) {
+            val delPartTitle = when (currentLang) {
+                AppLanguage.ES -> "Eliminar participante"
+                AppLanguage.EN -> "Delete participant"
+                AppLanguage.FR -> "Supprimer le participant"
+                AppLanguage.IT -> "Elimina partecipante"
+                AppLanguage.ZH -> "删除参与者"
+                AppLanguage.NL -> "Deelnemer verwijderen"
+                AppLanguage.DE -> "Teilnehmer löschen"
+                AppLanguage.PL -> "Usuń uczestnika"
+                AppLanguage.PT -> "Eliminar participante"
+            }
+            val delPartMsg = when (currentLang) {
+                AppLanguage.ES -> "¿Seguro que deseas eliminar a \"${targetPart.name}\"?"
+                AppLanguage.EN -> "Are you sure you want to delete \"${targetPart.name}\"?"
+                AppLanguage.FR -> "Voulez-vous vraiment supprimer « ${targetPart.name} » ?"
+                AppLanguage.IT -> "Sei sicuro di voler eliminare \"${targetPart.name}\"?"
+                AppLanguage.ZH -> "确定要删除 \"${targetPart.name}\" 吗？"
+                AppLanguage.NL -> "Weet je zeker dat je \"${targetPart.name}\" wilt verwijderen?"
+                AppLanguage.DE -> "Möchten Sie „${targetPart.name}“ wirklich löschen?"
+                AppLanguage.PL -> "Czy na pewno chcesz usunąć „${targetPart.name}”?"
+                AppLanguage.PT -> "Tem a certeza de que deseja eliminar \"${targetPart.name}\"?"
+            }
+            AlertDialog(
+                onDismissRequest = { participantPendingDeletion = null },
+                title = { Text(delPartTitle, fontWeight = FontWeight.Bold) },
+                text = { Text(delPartMsg) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onDeleteParticipant(targetPart)
+                            participantPendingDeletion = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CoralRed)
+                    ) {
+                        Text(texts.deleteBtn, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { participantPendingDeletion = null }) {
+                        Text(texts.cancel)
+                    }
+                }
+            )
+        } else {
+            val reassignTitle = when (currentLang) {
+                AppLanguage.ES -> "Reasignar historial antes de eliminar"
+                AppLanguage.EN -> "Reassign records before deleting"
+                AppLanguage.FR -> "Réaffecter avant de supprimer"
+                AppLanguage.IT -> "Riassegna prima di eliminare"
+                AppLanguage.ZH -> "删除前重新分配记录"
+                AppLanguage.NL -> "Opnieuw toewijzen voor verwijderen"
+                AppLanguage.DE -> "Vor dem Löschen neu zuweisen"
+                AppLanguage.PL -> "Przypisz ponownie przed usunięciem"
+                AppLanguage.PT -> "Reatribuir antes de eliminar"
+            }
+            val reassignMsg = when (currentLang) {
+                AppLanguage.ES -> "\"${targetPart.name}\" tiene gastos o aportaciones registradas. Elige a qué participante transferir su historial antes de eliminarlo:"
+                AppLanguage.EN -> "\"${targetPart.name}\" has recorded expenses or pot contributions. Choose which participant will receive their records before deleting:"
+                AppLanguage.FR -> "« ${targetPart.name} » a des dépenses ou apports enregistrés. Choisissez à quel participant transférer son historique :"
+                AppLanguage.IT -> "\"${targetPart.name}\" ha spese o contributi registrati. Scegli a quale partecipante trasferirli prima di eliminare:"
+                AppLanguage.ZH -> "\"${targetPart.name}\" 存在支出或公账记录。请选择在删除前将其记录转移给哪位参与者："
+                AppLanguage.NL -> "\"${targetPart.name}\" heeft uitgaven of bijdragen. Kies aan welke deelnemer de gegevens worden overgedragen:"
+                AppLanguage.DE -> "„${targetPart.name}“ hat Ausgaben oder Beiträge. Wählen Sie, an wen die Einträge übertragen werden sollen:"
+                AppLanguage.PL -> "„${targetPart.name}” ma zapisane wydatki lub wpłaty. Wybierz uczestnika, który przejmie jego historię:"
+                AppLanguage.PT -> "\"${targetPart.name}\" tem despesas ou depósitos registados. Escolha a quem transferir o histórico antes de eliminar:"
+            }
+            val reassignConfirmBtn = when (currentLang) {
+                AppLanguage.ES -> "Reasignar y eliminar"
+                AppLanguage.EN -> "Reassign & delete"
+                AppLanguage.FR -> "Réaffecter et supprimer"
+                AppLanguage.IT -> "Riassegna ed elimina"
+                AppLanguage.ZH -> "重新分配并删除"
+                AppLanguage.NL -> "Toewijzen & verwijderen"
+                AppLanguage.DE -> "Zuweisen & löschen"
+                AppLanguage.PL -> "Przypisz i usuń"
+                AppLanguage.PT -> "Reatribuir e eliminar"
+            }
+            AlertDialog(
+                onDismissRequest = { participantPendingDeletion = null },
+                title = { Text(reassignTitle, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(reassignMsg, style = MaterialTheme.typography.bodySmall)
+                        otherParticipants.forEach { candidate ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { reassignTargetParticipantId = candidate.id }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = reassignTargetParticipantId == candidate.id,
+                                    onClick = { reassignTargetParticipantId = candidate.id }
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(candidate.name, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    val selectedTargetId = reassignTargetParticipantId
+                    Button(
+                        onClick = {
+                            if (selectedTargetId != null) {
+                                onReassignAndDeleteParticipant(targetPart, selectedTargetId)
+                                participantPendingDeletion = null
+                            }
+                        },
+                        enabled = selectedTargetId != null && otherParticipants.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = CoralRed)
+                    ) {
+                        Text(reassignConfirmBtn, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { participantPendingDeletion = null }) {
+                        Text(texts.cancel)
+                    }
+                }
+            )
+        }
     }
 }
 

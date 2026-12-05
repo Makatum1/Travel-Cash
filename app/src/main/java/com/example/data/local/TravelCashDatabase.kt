@@ -20,7 +20,7 @@ import com.example.data.model.TripEntity
         IncomeEntity::class
     ],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class TravelCashDatabase : RoomDatabase() {
@@ -58,7 +58,6 @@ abstract class TravelCashDatabase : RoomDatabase() {
                     "travel_cash_db"
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance
                 instance

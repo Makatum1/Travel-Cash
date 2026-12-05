@@ -445,7 +445,8 @@ fun TravelCashApp(
                                     tripsToExport = uiState.trips,
                                     allParticipants = uiState.allParticipants,
                                     allExpenses = uiState.allExpenses,
-                                    allIncomes = uiState.allIncomes
+                                    allIncomes = uiState.allIncomes,
+                                    context = context
                                 )
                                 baos.toByteArray()
                             }
@@ -866,7 +867,7 @@ fun TravelCashApp(
                 uiState.allIncomes
             }
             FileOutputStream(targetFile).use { out ->
-                ExportImportManager.writeTripsToZip(out, tripsToExport, parts, exps, incs)
+                ExportImportManager.writeTripsToZip(out, tripsToExport, parts, exps, incs, context)
             }
             val title = if (targetTrip != null) {
                 when (language) {
@@ -1177,6 +1178,7 @@ fun TravelCashApp(
                                     participantForPhotoDialog = participant
                                 },
                                 onDeleteParticipant = viewModel::deleteParticipant,
+                                onReassignAndDeleteParticipant = viewModel::reassignAndDeleteParticipant,
                                 onAddIncomeClick = {
                                     editingIncome = null
                                     showIncomeModal = true
@@ -1709,6 +1711,74 @@ fun TravelCashApp(
             initialTripTitle = pending.suggestedTripTitle,
             onConfirmMapping = viewModel::confirmManualCsvMapping,
             onDismiss = viewModel::dismissManualCsvMapping
+        )
+    }
+
+    val pendingImportPreview by viewModel.pendingImportPreview.collectAsStateWithLifecycle()
+    if (pendingImportPreview != null) {
+        val preview = pendingImportPreview!!
+        val totalCount = preview.size
+        val existingCount = preview.count { pkg ->
+            uiState.trips.any {
+                it.id == pkg.trip.id ||
+                    (it.title.equals(pkg.trip.title, ignoreCase = true) && it.startDate == pkg.trip.startDate)
+            }
+        }
+        val newCount = totalCount - existingCount
+        val importTitle = when (language) {
+            AppLanguage.ES -> "Confirmar importación"
+            AppLanguage.EN -> "Confirm import"
+            AppLanguage.FR -> "Confirmer l'importation"
+            AppLanguage.IT -> "Conferma importazione"
+            AppLanguage.ZH -> "确认导入"
+            AppLanguage.NL -> "Importeren bevestigen"
+            AppLanguage.DE -> "Import bestätigen"
+            AppLanguage.PL -> "Potwierdź import"
+            AppLanguage.PT -> "Confirmar importação"
+        }
+        val importMsg = when (language) {
+            AppLanguage.ES -> "Se van a importar $totalCount viaje(s) ($newCount nuevo(s), $existingCount ya existente(s) que te preguntarán cómo fusionarlos). ¿Quieres continuar?"
+            AppLanguage.EN -> "$totalCount trip(s) will be imported ($newCount new, $existingCount existing that will ask how to merge). Do you want to continue?"
+            AppLanguage.FR -> "$totalCount voyage(s) seront importés ($newCount nouveau(x), $existingCount existant(s) avec choix de fusion). Voulez-vous continuer ?"
+            AppLanguage.IT -> "Verranno importati $totalCount viaggi ($newCount nuovi, $existingCount già esistenti per cui potrai scegliere come unirli). Vuoi continuare?"
+            AppLanguage.ZH -> "将导入 $totalCount 个行程（$newCount 个新行程，$existingCount 个已存在行程将询问合并方式）。是否继续？"
+            AppLanguage.NL -> "Er worden $totalCount reis/reizen geïmporteerd ($newCount nieuw, $existingCount bestaand met samenvoegkeuze). Wil je doorgaan?"
+            AppLanguage.DE -> "Es werden $totalCount Reise(n) importiert ($newCount neu, $existingCount bereits vorhanden mit Zusammenführungsabfrage). Möchten Sie fortfahren?"
+            AppLanguage.PL -> "Zostanie zaimportowanych $totalCount podróży ($newCount nowych, $existingCount istniejących z pytaniem o scalenie). Czy chcesz kontynuować?"
+            AppLanguage.PT -> "Serão importadas $totalCount viagem(ns) ($newCount nova(s), $existingCount existente(s) que perguntarão como unir). Deseja continuar?"
+        }
+        val confirmImportLabel = when (language) {
+            AppLanguage.ES -> "Importar"
+            AppLanguage.EN -> "Import"
+            AppLanguage.FR -> "Importer"
+            AppLanguage.IT -> "Importa"
+            AppLanguage.ZH -> "导入"
+            AppLanguage.NL -> "Importeren"
+            AppLanguage.DE -> "Importieren"
+            AppLanguage.PL -> "Importuj"
+            AppLanguage.PT -> "Importar"
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.cancelPendingImport() },
+            title = {
+                Text(
+                    text = importTitle,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(text = importMsg)
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.confirmPendingImport() }) {
+                    Text(confirmImportLabel)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.cancelPendingImport() }) {
+                    Text(texts.cancel)
+                }
+            }
         )
     }
 

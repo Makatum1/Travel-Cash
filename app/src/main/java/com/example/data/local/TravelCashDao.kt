@@ -163,4 +163,45 @@ interface TravelCashDao {
         insertExpenses(expenses)
         insertIncomes(incomes)
     }
+
+    @Transaction
+    suspend fun overwriteTripAtomic(
+        targetTripId: String,
+        trip: TripEntity,
+        participants: List<ParticipantEntity>,
+        expenses: List<ExpenseEntity>,
+        incomes: List<IncomeEntity>
+    ) {
+        deleteCompleteTrip(targetTripId)
+        insertTrip(trip)
+        if (participants.isNotEmpty()) insertParticipants(participants)
+        if (expenses.isNotEmpty()) insertExpenses(expenses)
+        if (incomes.isNotEmpty()) insertIncomes(incomes)
+    }
+
+    @Transaction
+    suspend fun mergeTripAtomic(
+        updatedTrip: TripEntity?,
+        updatedParticipants: List<ParticipantEntity>,
+        newParticipants: List<ParticipantEntity>,
+        newExpenses: List<ExpenseEntity>,
+        newIncomes: List<IncomeEntity>
+    ) {
+        updatedTrip?.let { updateTrip(it) }
+        updatedParticipants.forEach { updateParticipant(it) }
+        if (newParticipants.isNotEmpty()) insertParticipants(newParticipants)
+        if (newExpenses.isNotEmpty()) insertExpenses(newExpenses)
+        if (newIncomes.isNotEmpty()) insertIncomes(newIncomes)
+    }
+
+    @Transaction
+    suspend fun reassignAndDeleteParticipantAtomic(
+        oldParticipantId: String,
+        updatedExpenses: List<ExpenseEntity>,
+        updatedIncomes: List<IncomeEntity>
+    ) {
+        updatedExpenses.forEach { updateExpense(it) }
+        updatedIncomes.forEach { updateIncome(it) }
+        deleteParticipantById(oldParticipantId)
+    }
 }
