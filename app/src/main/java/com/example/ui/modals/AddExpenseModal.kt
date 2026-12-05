@@ -51,6 +51,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,7 +110,9 @@ import com.example.ui.theme.EmeraldGreenDark
 import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.OceanNavy
 import com.example.ui.theme.TravelBlue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.util.CurrencyCatalog
+import com.example.util.ExchangeRateManager
 import com.example.util.FormatUtils
 import com.example.util.UiTexts
 import java.io.File
@@ -189,6 +193,7 @@ fun AddExpenseModal(
     onClearPlaceSuggestions: () -> Unit,
     onSaveExpense: (ExpenseEntity, Boolean) -> Unit,
     onDeleteExpense: (String) -> Unit,
+    availableBote: Double = Double.MAX_VALUE,
     systemNavBarBottomPadding: Dp = 0.dp,
     onDismiss: () -> Unit
 ) {
@@ -197,6 +202,7 @@ fun AddExpenseModal(
     val texts = UiTexts.get(currentLang)
     val isEdit = existingExpense != null
     val isSettlementEdit = existingExpense != null && CategoryCatalog.isDebtSettlementExpense(existingExpense)
+    val rateSnapshot by ExchangeRateManager.snapshot.collectAsStateWithLifecycle()
 
     val navBottomFromSystem = remember(context, systemNavBarBottomPadding) {
         if (systemNavBarBottomPadding > 0.dp) {
@@ -231,12 +237,14 @@ fun AddExpenseModal(
     var exchangeRateText by remember {
         mutableStateOf(
             existingExpense?.exchangeRate?.let { String.format(Locale.US, "%.4f", it) }
-                ?: String.format(
-                    Locale.US,
-                    "%.4f",
-                    CurrencyCatalog.getDefaultExchangeRate(selectedCurrency, trip.baseCurrency)
-                )
+                ?: CurrencyCatalog.getExchangeRateOrNull(selectedCurrency, trip.baseCurrency)
+                    ?.let { String.format(Locale.US, "%.4f", it) }
+                ?: ""
         )
+    }
+    var pendingBoteOverflowExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var selectedDiffPayerId by remember(participants) {
+        mutableStateOf(participants.firstOrNull()?.id ?: "")
     }
     var currencyMenuExpanded by remember { mutableStateOf(false) }
 
@@ -463,7 +471,9 @@ fun AddExpenseModal(
     }
 
     val numericAmount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val numericRate = exchangeRateText.replace(",", ".").toDoubleOrNull() ?: 1.0
+    val parsedExchangeRate = exchangeRateText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
+    val numericRate = if (selectedCurrency.equals(trip.baseCurrency, ignoreCase = true)) 1.0 else (parsedExchangeRate ?: 0.0)
+    val isRateMissingOrInvalid = !selectedCurrency.equals(trip.baseCurrency, ignoreCase = true) && parsedExchangeRate == null
     val amountInBase = remember(numericAmount, numericRate, selectedCurrency, trip.baseCurrency) {
         if (selectedCurrency.equals(trip.baseCurrency, ignoreCase = true)) {
             ((numericAmount * 100.0).roundToLong()) / 100.0
@@ -611,11 +621,13 @@ fun AddExpenseModal(
                                         },
                                         onClick = {
                                             selectedCurrency = curr.code
-                                            val newDefaultRate = CurrencyCatalog.getDefaultExchangeRate(
+                                            val newDefaultRate = CurrencyCatalog.getExchangeRateOrNull(
                                                 curr.code,
                                                 trip.baseCurrency
                                             )
-                                            exchangeRateText = String.format(Locale.US, "%.4f", newDefaultRate)
+                                            exchangeRateText = newDefaultRate?.let {
+                                                String.format(Locale.US, "%.4f", it)
+                                            } ?: ""
                                             currencyMenuExpanded = false
                                         }
                                     )
@@ -665,6 +677,45 @@ fun AddExpenseModal(
                                     value = exchangeRateText,
                                     onValueChange = { exchangeRateText = it },
                                     label = { Text(rateLabel) },
+                                    isError = isRateMissingOrInvalid,
+                                    supportingText = {
+                                        val formattedDate = FormatUtils.formatShortDate(rateSnapshot.rateDate, currentLang.locale)
+                                        val rateInfo = if (isRateMissingOrInvalid) {
+                                            when (currentLang) {
+                                                AppLanguage.ES -> "Falta el tipo de cambio. Introdúcelo manualmente (no se asume 1)."
+                                                AppLanguage.EN -> "Missing exchange rate. Enter it manually (never defaults to 1)."
+                                                AppLanguage.FR -> "Taux manquant. Saisissez-le manuellement (jamais 1 par défaut)."
+                                                AppLanguage.IT -> "Tasso mancante. Inseriscilo manualmente (non si assume 1)."
+                                                AppLanguage.ZH -> "缺少汇率，请手动输入（不会默认按 1 计算）。"
+                                                AppLanguage.NL -> "Wisselkoers ontbreekt. Voer handmatig in (nooit standaard 1)."
+                                                AppLanguage.DE -> "Wechselkurs fehlt. Bitte manuell eingeben (niemals 1 annehmen)."
+                                                AppLanguage.PL -> "Brak kursu wymiany. Wpisz ręcznie (nigdy nie przyjmuje się 1)."
+                                                AppLanguage.PT -> "Falta a taxa de câmbio. Introduza manualmente (nunca assume 1)."
+                                            }
+                                        } else if (existingExpense != null && selectedCurrency.equals(existingExpense.currency, ignoreCase = true)) {
+                                            when (currentLang) {
+                                                AppLanguage.ES -> "Tipo guardado del gasto (editable)"
+                                                AppLanguage.EN -> "Saved expense rate (editable)"
+                                                else -> "Saved rate (editable)"
+                                            }
+                                        } else if (rateSnapshot.isLive) {
+                                            when (currentLang) {
+                                                AppLanguage.ES -> "Actualizado el $formattedDate · editable"
+                                                AppLanguage.EN -> "Updated $formattedDate · editable"
+                                                else -> "$formattedDate · editable"
+                                            }
+                                        } else {
+                                            when (currentLang) {
+                                                AppLanguage.ES -> "Sin conexión · Tipo del $formattedDate (editable)"
+                                                AppLanguage.EN -> "Offline · Rate from $formattedDate (editable)"
+                                                else -> "Offline · $formattedDate (editable)"
+                                            }
+                                        }
+                                        Text(
+                                            text = rateInfo,
+                                            color = if (isRateMissingOrInvalid) CoralRed else Color(0xFF475569)
+                                        )
+                                    },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
@@ -1870,6 +1921,20 @@ fun AddExpenseModal(
                                 }
                                 return@Button
                             }
+                            if (isRateMissingOrInvalid) {
+                                validationError = when (currentLang) {
+                                    AppLanguage.ES -> "Introduce un tipo de cambio válido para $selectedCurrency."
+                                    AppLanguage.EN -> "Enter a valid exchange rate for $selectedCurrency."
+                                    AppLanguage.FR -> "Saisissez un taux de change valide pour $selectedCurrency."
+                                    AppLanguage.IT -> "Inserisci un tasso di cambio valido per $selectedCurrency."
+                                    AppLanguage.ZH -> "请输入 $selectedCurrency 的有效汇率。"
+                                    AppLanguage.NL -> "Voer een geldige wisselkoers in voor $selectedCurrency."
+                                    AppLanguage.DE -> "Geben Sie einen gültigen Wechselkurs für $selectedCurrency ein."
+                                    AppLanguage.PL -> "Wprowadź prawidłowy kurs wymiany dla $selectedCurrency."
+                                    AppLanguage.PT -> "Introduza uma taxa de câmbio válida para $selectedCurrency."
+                                }
+                                return@Button
+                            }
                             val expId = existingExpense?.id ?: "exp-${UUID.randomUUID().toString().take(8)}"
 
                             val finalSplits: List<ExpenseSplit> = when (splitMode) {
@@ -2017,6 +2082,29 @@ fun AddExpenseModal(
                                 prorationDays = prorationDaysText.toIntOrNull()?.takeIf { it > 1 },
                                 createdAt = existingExpense?.createdAt ?: System.currentTimeMillis()
                             )
+                            val isBoteExpense = paidById == DebtCalculator.BOTE_COMUN_ID ||
+                                paymentMethod.equals("Bote Común", ignoreCase = true)
+                            val effectiveAvailableBote = if (
+                                isEdit &&
+                                (existingExpense?.paidById == DebtCalculator.BOTE_COMUN_ID ||
+                                    existingExpense?.paymentMethod.equals("Bote Común", ignoreCase = true))
+                            ) {
+                                availableBote + existingExpense.amountInBaseCurrency
+                            } else {
+                                availableBote
+                            }
+                            if (
+                                isBoteExpense &&
+                                !isSettlementEdit &&
+                                participants.isNotEmpty() &&
+                                effectiveAvailableBote < Double.MAX_VALUE / 2 &&
+                                amountInBase > effectiveAvailableBote + 0.01
+                            ) {
+                                selectedDiffPayerId = participants.first().id
+                                pendingBoteOverflowExpense = newExpense
+                                return@Button
+                            }
+
                             onClearPlaceSuggestions()
                             onSaveExpense(newExpense, isEdit)
                             onDismiss()
@@ -2042,6 +2130,126 @@ fun AddExpenseModal(
             }
         }
         }
+    }
+
+    if (pendingBoteOverflowExpense != null) {
+        val overflowExp = pendingBoteOverflowExpense!!
+        val effectiveAvailableBote = (if (
+            isEdit &&
+            (existingExpense?.paidById == DebtCalculator.BOTE_COMUN_ID ||
+                existingExpense?.paymentMethod.equals("Bote Común", ignoreCase = true))
+        ) {
+            availableBote + existingExpense.amountInBaseCurrency
+        } else {
+            availableBote
+        }).coerceAtLeast(0.0)
+        val potAmtBase = ((effectiveAvailableBote * 100.0).roundToLong()) / 100.0
+        val diffAmtBase = (((overflowExp.amountInBaseCurrency - potAmtBase).coerceAtLeast(0.0)) * 100.0).roundToLong() / 100.0
+        val overflowTitle = when (currentLang) {
+            AppLanguage.ES -> "El gasto supera el Bote Común"
+            AppLanguage.EN -> "Expense exceeds Common Pot"
+            AppLanguage.FR -> "La dépense dépasse le pot commun"
+            AppLanguage.IT -> "La spesa supera il fondo comune"
+            AppLanguage.ZH -> "支出超出公共基金"
+            AppLanguage.NL -> "Uitgave overschrijdt gemeenschappelijke pot"
+            AppLanguage.DE -> "Ausgabe übersteigt die Gemeinschaftskasse"
+            AppLanguage.PL -> "Wydatek przekracza wspólną pulę"
+            AppLanguage.PT -> "A despesa ultrapassa o fundo comum"
+        }
+        val overflowMsg = when (currentLang) {
+            AppLanguage.ES -> "En el bote solo hay ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)} disponibles. Faltan ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. ¿Quién puso la diferencia?"
+            AppLanguage.EN -> "The pot only has ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)} available. ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)} is missing. Who paid the difference?"
+            AppLanguage.FR -> "Le pot ne dispose que de ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)}. Il manque ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. Qui a payé la différence ?"
+            AppLanguage.IT -> "Nel fondo ci sono solo ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)}. Mancano ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. Chi ha pagato la differenza?"
+            AppLanguage.ZH -> "公共基金仅剩 ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)}，还差 ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}。谁垫付了差额？"
+            AppLanguage.NL -> "Er zit slechts ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)} in de pot. Er ontbreekt ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. Wie heeft het verschil betaald?"
+            AppLanguage.DE -> "In der Kasse sind nur ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)} verfügbar. Es fehlen ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. Wer hat die Differenz bezahlt?"
+            AppLanguage.PL -> "W puli jest tylko ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)}. Brakuje ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. Kto dopłacił różnicę?"
+            AppLanguage.PT -> "O fundo só tem ${FormatUtils.formatCurrency(potAmtBase, trip.baseCurrency)} disponíveis. Faltam ${FormatUtils.formatCurrency(diffAmtBase, trip.baseCurrency)}. Quem pagou a diferença?"
+        }
+        AlertDialog(
+            onDismissRequest = { pendingBoteOverflowExpense = null },
+            title = { Text(overflowTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(overflowMsg)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        participants.forEach { p ->
+                            val selected = selectedDiffPayerId == p.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedDiffPayerId = p.id },
+                                label = { Text(p.name) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val payer = selectedDiffPayerId.ifBlank { participants.first().id }
+                        onClearPlaceSuggestions()
+                        if (potAmtBase <= 0.01) {
+                            onSaveExpense(
+                                overflowExp.copy(
+                                    paidById = payer,
+                                    paymentMethod = "Efectivo"
+                                ),
+                                isEdit
+                            )
+                        } else {
+                            val totalBase = overflowExp.amountInBaseCurrency.coerceAtLeast(0.01)
+                            val potRatio = (potAmtBase / totalBase).coerceIn(0.0, 1.0)
+                            val diffRatio = 1.0 - potRatio
+                            val potOrigAmt = ((overflowExp.amount * potRatio) * 100.0).roundToLong() / 100.0
+                            val diffOrigAmt = (((overflowExp.amount - potOrigAmt).coerceAtLeast(0.0)) * 100.0).roundToLong() / 100.0
+
+                            val potSplits = overflowExp.splits.mapIndexed { idx, s ->
+                                val sAmt = ((s.amount * potRatio) * 100.0).roundToLong() / 100.0
+                                s.copy(id = "${overflowExp.id}-s-$idx", expenseId = overflowExp.id, amount = sAmt)
+                            }
+                            val diffExpId = "exp-${UUID.randomUUID().toString().take(8)}"
+                            val diffSplits = overflowExp.splits.mapIndexed { idx, s ->
+                                val sAmt = (((s.amount - potSplits[idx].amount).coerceAtLeast(0.0)) * 100.0).roundToLong() / 100.0
+                                s.copy(id = "$diffExpId-s-$idx", expenseId = diffExpId, amount = sAmt)
+                            }
+                            val potExpense = overflowExp.copy(
+                                amount = potOrigAmt,
+                                amountInBaseCurrency = potAmtBase,
+                                paidById = DebtCalculator.BOTE_COMUN_ID,
+                                paymentMethod = "Bote Común",
+                                splits = potSplits
+                            )
+                            val diffExpense = overflowExp.copy(
+                                id = diffExpId,
+                                amount = diffOrigAmt,
+                                amountInBaseCurrency = diffAmtBase,
+                                paidById = payer,
+                                paymentMethod = "Efectivo",
+                                notes = if (overflowExp.notes.isBlank()) "(Diferencia bote)" else "${overflowExp.notes} (Diferencia bote)",
+                                splits = diffSplits,
+                                createdAt = overflowExp.createdAt + 1L
+                            )
+                            onSaveExpense(potExpense, isEdit)
+                            onSaveExpense(diffExpense, false)
+                        }
+                        pendingBoteOverflowExpense = null
+                        onDismiss()
+                    }
+                ) {
+                    Text(texts.saveExpenseBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBoteOverflowExpense = null }) {
+                    Text(texts.cancel)
+                }
+            }
+        )
     }
 
     // Diálogo para ponerle un nombre personalizado al botón "General" solo para este gasto (volviendo a "General" en otros gastos)

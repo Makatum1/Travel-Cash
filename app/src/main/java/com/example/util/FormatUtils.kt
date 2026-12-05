@@ -88,34 +88,42 @@ object FormatUtils {
         return formatLongDate(isoDate, lang.locale)
     }
 
-    fun parseFlexibleDateToIso(raw: String): String {
+    fun parseFlexibleDateToIsoOrNull(raw: String): String? {
         val trimmed = raw.trim()
-        if (trimmed.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) return trimmed
-        if (trimmed.matches(Regex("\\d{2}/\\d{2}/\\d{4}"))) {
-            val parts = trimmed.split("/")
-            return "${parts[2]}-${parts[1]}-${parts[0]}"
-        }
-        if (trimmed.matches(Regex("\\d{1,2}/\\d{1,2}/\\d{4}"))) {
-            val parts = trimmed.split("/")
-            return "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
-        }
-        if (trimmed.matches(Regex("\\d{1,2}\\.\\d{1,2}\\.\\d{4}"))) {
-            val parts = trimmed.split(".")
-            return "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
-        }
-        if (trimmed.matches(Regex("\\d{1,2}-\\d{1,2}-\\d{4}"))) {
-            val parts = trimmed.split("-")
-            return "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
-        }
-        if (trimmed.matches(Regex("\\d{4}/\\d{1,2}/\\d{1,2}"))) {
-            val parts = trimmed.split("/")
-            return "${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}"
+        if (trimmed.isEmpty()) return null
+        val candidate = when {
+            trimmed.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) -> trimmed
+            trimmed.matches(Regex("\\d{2}/\\d{2}/\\d{4}")) -> {
+                val parts = trimmed.split("/")
+                "${parts[2]}-${parts[1]}-${parts[0]}"
+            }
+            trimmed.matches(Regex("\\d{1,2}/\\d{1,2}/\\d{4}")) -> {
+                val parts = trimmed.split("/")
+                "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
+            }
+            trimmed.matches(Regex("\\d{1,2}\\.\\d{1,2}\\.\\d{4}")) -> {
+                val parts = trimmed.split(".")
+                "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
+            }
+            trimmed.matches(Regex("\\d{1,2}-\\d{1,2}-\\d{4}")) -> {
+                val parts = trimmed.split("-")
+                "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
+            }
+            trimmed.matches(Regex("\\d{4}/\\d{1,2}/\\d{1,2}")) -> {
+                val parts = trimmed.split("/")
+                "${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}"
+            }
+            else -> trimmed.take(10)
         }
         return try {
-            LocalDate.parse(trimmed.take(10)).toString()
-        } catch (e: Exception) {
-            LocalDate.now().toString()
+            LocalDate.parse(candidate).toString()
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    fun parseFlexibleDateToIso(raw: String): String {
+        return parseFlexibleDateToIsoOrNull(raw) ?: LocalDate.now().toString()
     }
 
     fun calculateTripDays(startDate: String, endDate: String): Int {
@@ -300,15 +308,15 @@ object CurrencyCatalog {
         return getDisplayName(curr, if (isEn) AppLanguage.EN else AppLanguage.ES)
     }
 
+    fun getExchangeRateOrNull(fromCurrency: String, toBaseCurrency: String): Double? {
+        return ExchangeRateManager.getExchangeRateOrNull(fromCurrency, toBaseCurrency)
+    }
+
     /**
      * Returns default exchange rate so that:
      * amountInBaseCurrency = amount * exchangeRate
      */
     fun getDefaultExchangeRate(fromCurrency: String, toBaseCurrency: String): Double {
-        if (fromCurrency.equals(toBaseCurrency, ignoreCase = true)) return 1.0
-        val from = currencies.find { it.code.equals(fromCurrency, ignoreCase = true) }?.rateToEur ?: 1.0
-        val to = currencies.find { it.code.equals(toBaseCurrency, ignoreCase = true) }?.rateToEur ?: 1.0
-        if (to == 0.0) return 1.0
-        return (from / to)
+        return ExchangeRateManager.getExchangeRateOrNull(fromCurrency, toBaseCurrency) ?: 1.0
     }
 }

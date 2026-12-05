@@ -32,7 +32,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddAPhoto
@@ -1638,6 +1640,7 @@ fun TravelCashApp(
             onClearPlaceSuggestions = viewModel::clearPlaceSuggestions,
             onSaveExpense = viewModel::saveExpense,
             onDeleteExpense = viewModel::deleteExpense,
+            availableBote = uiState.availableBote,
             systemNavBarBottomPadding = systemNavBarsBottomPadding,
             onDismiss = {
                 showAddOrEditExpenseModal = false
@@ -1670,10 +1673,23 @@ fun TravelCashApp(
         } else {
             emptyList()
         }
+        val targetTripExps = if (targetTripToEdit != null) {
+            uiState.allExpenses.filter { it.tripId == targetTripToEdit.id && !CategoryCatalog.isDebtSettlementExpense(it) }
+        } else {
+            emptyList()
+        }
+        val targetTripIncs = if (targetTripToEdit != null) {
+            uiState.allIncomes.filter { it.tripId == targetTripToEdit.id }
+        } else {
+            emptyList()
+        }
         CreateTripModal(
             existingTrip = targetTripToEdit,
             existingParticipants = targetParticipants,
             isFirstTrip = uiState.trips.isEmpty() && targetTripToEdit == null,
+            existingTotalSpent = targetTripExps.sumOf { it.amountInBaseCurrency },
+            existingTotalIncome = targetTripIncs.sumOf { it.amount },
+            existingExpenseCount = targetTripExps.size,
             onCreateTrip = { title, startDate, endDate, budget, baseCurrency, participantNames ->
                 if (targetTripToEdit != null) {
                     viewModel.updateTripDetails(
@@ -1711,6 +1727,47 @@ fun TravelCashApp(
             initialTripTitle = pending.suggestedTripTitle,
             onConfirmMapping = viewModel::confirmManualCsvMapping,
             onDismiss = viewModel::dismissManualCsvMapping
+        )
+    }
+
+    val pendingCsvRejectedRows by viewModel.pendingCsvRejectedRows.collectAsStateWithLifecycle()
+    if (pendingCsvRejectedRows != null) {
+        val rejected = pendingCsvRejectedRows!!
+        val rejectedTitle = when (language) {
+            AppLanguage.ES -> "Filas rechazadas del CSV (${rejected.size})"
+            AppLanguage.EN -> "Rejected CSV rows (${rejected.size})"
+            AppLanguage.FR -> "Lignes CSV rejetées (${rejected.size})"
+            AppLanguage.IT -> "Righe CSV rifiutate (${rejected.size})"
+            AppLanguage.ZH -> "被拒绝的 CSV 行 (${rejected.size})"
+            AppLanguage.NL -> "Geweigerde CSV-rijen (${rejected.size})"
+            AppLanguage.DE -> "Abgelehnte CSV-Zeilen (${rejected.size})"
+            AppLanguage.PL -> "Odrzucone wiersze CSV (${rejected.size})"
+            AppLanguage.PT -> "Linhas CSV rejeitadas (${rejected.size})"
+        }
+        val detailsText = buildString {
+            rejected.take(30).forEach { r ->
+                appendLine("• Fila ${r.rowNumber}: ${r.reason}")
+                if (r.rawPreview.isNotBlank()) {
+                    appendLine("  (${r.rawPreview})")
+                }
+            }
+            if (rejected.size > 30) {
+                appendLine("... (+${rejected.size - 30} más)")
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.clearPendingCsvRejectedRows() },
+            title = { Text(rejectedTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(detailsText)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.clearPendingCsvRejectedRows() }) {
+                    Text("OK")
+                }
+            }
         )
     }
 

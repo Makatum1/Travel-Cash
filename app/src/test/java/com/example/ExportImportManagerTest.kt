@@ -324,4 +324,46 @@ class ExportImportManagerTest {
         assertEquals(1, restored.size)
         assertEquals(trip1.title, restored[0].trip.title)
     }
+
+    @Test
+    fun `exchange rate returns null when currency is unknown instead of assuming 1`() {
+        val unknown = com.example.util.CurrencyCatalog.getExchangeRateOrNull("XYZ", "EUR")
+        assertEquals(null, unknown)
+        val same = com.example.util.CurrencyCatalog.getExchangeRateOrNull("USD", "USD")
+        assertEquals(1.0, same!!, 0.0001)
+    }
+
+    @Test
+    fun `csv import reads all participants before splitting and reports rejected rows`() {
+        val mapping = com.example.util.CsvColumnMapping(
+            dateColIndex = 0,
+            placeColIndex = 1,
+            amountColIndex = 2,
+            currencyColIndex = 3,
+            paidByColIndex = 4
+        )
+        val rows = listOf(
+            listOf("01/05/2026", "Cena", "40.00", "EUR", "Ana"),
+            listOf("fecha-mala", "Taxi", "15.00", "EUR", "Luis"),
+            listOf("02/05/2026", "Regalo", "-5.00", "EUR", "Ana"),
+            listOf("03/05/2026", "Raro", "20.00", "XYZ", "Luis"),
+            listOf("04/05/2026", "Museo", "20.00", "EUR", "Luis")
+        )
+        val result = ExportImportManager.convertRowsToEntitiesDetailed(
+            tripId = "trip-csv-test",
+            baseCurrency = "EUR",
+            existingParticipants = emptyList(),
+            rows = rows,
+            mapping = mapping
+        )
+
+        assertEquals(2, result.newParticipants.size) // Solo Ana y Luis, sin "Viajero principal" fantasma
+        assertEquals(2, result.newExpenses.size)
+        assertEquals(2, result.newExpenses[0].splits.size)
+        assertEquals(20.0, result.newExpenses[0].splits[0].amount, 0.01)
+        assertEquals(3, result.rejectedRows.size)
+        assertEquals(3, result.rejectedRows[0].rowNumber) // Fila 2 de datos = fila 3 del CSV
+        assertEquals(4, result.rejectedRows[1].rowNumber)
+        assertEquals(5, result.rejectedRows[2].rowNumber)
+    }
 }

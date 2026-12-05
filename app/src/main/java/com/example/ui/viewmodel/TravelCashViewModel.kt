@@ -24,7 +24,9 @@ import com.example.domain.TripMergeHelper
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppThemeMode
 import com.example.util.CsvColumnMapping
+import com.example.util.CsvRejectedRow
 import com.example.util.DailyReminderScheduler
+import com.example.util.ExchangeRateManager
 import com.example.util.ExportImportManager
 import com.example.util.FormatUtils
 import com.example.util.ParsedCsvSheet
@@ -229,6 +231,13 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
     private val _toastMessage = MutableStateFlow<ToastMessage?>(null)
     val toastMessage: StateFlow<ToastMessage?> = _toastMessage.asStateFlow()
 
+    private val _pendingCsvRejectedRows = MutableStateFlow<List<CsvRejectedRow>?>(null)
+    val pendingCsvRejectedRows: StateFlow<List<CsvRejectedRow>?> = _pendingCsvRejectedRows.asStateFlow()
+
+    fun clearPendingCsvRejectedRows() {
+        _pendingCsvRejectedRows.value = null
+    }
+
     // Filtros en Pestaña Gastos
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -283,53 +292,12 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
             .sumOf { it.amountInBaseCurrency }
         val inc = activeIncs.sumOf { it.amount }
 
-        // Total de dinero ingresado al bote y dinero disponible en caja del bote común
-        val totalBoteIncome = activeIncs.sumOf { it.amount }
-        val totalSpentFromBote = activeExps.filter { exp ->
-            !CategoryCatalog.isDebtSettlementExpense(exp) &&
-                (exp.paidById == DebtCalculator.BOTE_COMUN_ID || exp.paymentMethod.equals("Bote Común", ignoreCase = true))
-        }.sumOf { it.amountInBaseCurrency }
-        val availableBote = kotlin.math.max(0.0, totalBoteIncome - totalSpentFromBote)
-
-        // Cálculo estricto de deudas pendientes por participante:
-        // Para cada usuario, se calcula lo que le correspondía asumir en gastos reales del viaje menos lo que ha cubierto
-        // (pagos directos + liquidaciones abonadas + aportaciones en efectivo al bote).
-        // Regla de oro: Si un usuario ha pagado de más (excesos / botes personales, como los 204€ de U2 o 4€ de U3),
-        // se fija su deuda en 0.0 (max(0, ...)) sin restar ni sumar jamás esos excesos al saldo del viaje.
-        // Los acreedores (quienes adelantaron gastos de su bolsillo) tienen deuda 0.0.
-        val totalDeudasPendientes = activeParts.sumOf { p ->
-            val expenseShare = activeExps
-                .filter { !CategoryCatalog.isDebtSettlementExpense(it) }
-                .sumOf { exp -> exp.splits.find { it.participantId == p.id }?.amount ?: 0.0 }
-
-            val paidDirectly = activeExps
-                .filter { exp ->
-                    !CategoryCatalog.isDebtSettlementExpense(exp) &&
-                        exp.paidById == p.id &&
-                        !exp.paymentMethod.equals("Bote Común", ignoreCase = true)
-                }.sumOf { it.amountInBaseCurrency }
-
-            val paidInSettlements = activeExps
-                .filter { exp ->
-                    CategoryCatalog.isDebtSettlementExpense(exp) && exp.paidById == p.id
-                }.sumOf { it.amountInBaseCurrency }
-
-            val boteContributed = activeIncs.sumOf { inc ->
-                inc.contributions
-                    .filter { it.participantId == p.id }
-                    .sumOf { kotlin.math.max(0.0, it.amount) }
-            }
-
-            val totalCovered = paidDirectly + paidInSettlements + boteContributed
-            kotlin.math.max(0.0, expenseShare - totalCovered)
-        }
-
-        // Fórmula del Saldo Extra (Déficit o superávit real de la caja):
-        // Saldo Extra = availableBote - totalDeudasPendientes
-        // Con el bote a 0: Saldo Extra = -1 * totalDeudasPendientes
-        // Si U3 debe 101€ y U4 debe 21€, totalDeudasPendientes = 122€ y Saldo Extra = -122€.
-        // Bajo ningún concepto se muestra -208€ (los 204€ de U2 y 4€ de U3 quedan totalmente aislados y excluidos).
-        val saldoExtraCaja = availableBote - totalDeudasPendientes
+        // Cálculo único de caja y deudas a partir de DebtCalculator
+        val availableBote = debtResult.availableBote
+        val totalDeudasPendientes = kotlin.math.round(
+            debtResult.participantBalances.sumOf { kotlin.math.max(0.0, -it.netBalance) } * 100.0
+        ) / 100.0
+        val saldoExtraCaja = kotlin.math.round((availableBote - totalDeudasPendientes) * 100.0) / 100.0
 
         TravelCashUiState(
             trips = trips,
@@ -359,6 +327,10 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
         val initialLang = _language.value
         java.util.Locale.setDefault(initialLang.locale)
         FormatUtils.currentAppLocale = initialLang.locale
+        ExchangeRateManager.init(getApplication())
+        viewModelScope.launch {
+            ExchangeRateManager.refreshRatesIfNeeded(getApplication())
+        }
 
         // Por defecto el recordatorio diario está activado a las 21:00 (o a la hora configurada por el usuario)
         if (_reminderNotificationsEnabled.value) {
@@ -1371,26 +1343,31 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
                 existingParts = uiState.value.activeParticipants
             }
 
-            val (newParticipants, newExpenses) = ExportImportManager.convertRowsToEntities(
+            val result = ExportImportManager.convertRowsToEntitiesDetailed(
                 tripId = targetTripId,
                 baseCurrency = baseCurrency,
                 existingParticipants = existingParts,
                 rows = sheet.rows,
                 mapping = mapping
             )
+            val newParticipants = result.newParticipants
+            val newExpenses = result.newExpenses
+            if (result.rejectedRows.isNotEmpty()) {
+                _pendingCsvRejectedRows.value = result.rejectedRows
+            }
 
             if (newExpenses.isEmpty()) {
                 val lang = _language.value
                 val noAmountsError = when (lang) {
-                    AppLanguage.ES -> "No se encontraron importes válidos en las filas seleccionadas"
-                    AppLanguage.EN -> "No valid amounts found in selected rows"
-                    AppLanguage.FR -> "Aucun montant valide trouvé dans les lignes sélectionnées"
-                    AppLanguage.IT -> "Nessun importo valido trovato nelle righe selezionate"
-                    AppLanguage.ZH -> "所选行中未找到有效金额"
-                    AppLanguage.NL -> "Geen geldige bedragen gevonden in geselecteerde rijen"
-                    AppLanguage.DE -> "Keine gültigen Beträge in den ausgewählten Zeilen gefunden"
-                    AppLanguage.PL -> "Nie znaleziono prawidłowych kwot w wybranych wierszach"
-                    AppLanguage.PT -> "Não foram encontrados montantes válidos nas linhas selecionadas"
+                    AppLanguage.ES -> "No se encontraron filas válidas para importar (${result.rejectedRows.size} rechazadas)"
+                    AppLanguage.EN -> "No valid rows found to import (${result.rejectedRows.size} rejected)"
+                    AppLanguage.FR -> "Aucune ligne valide à importer (${result.rejectedRows.size} rejetées)"
+                    AppLanguage.IT -> "Nessuna riga valida da importare (${result.rejectedRows.size} rifiutate)"
+                    AppLanguage.ZH -> "未找到可导入的有效行（已拒绝 ${result.rejectedRows.size} 行）"
+                    AppLanguage.NL -> "Geen geldige rijen gevonden om te importeren (${result.rejectedRows.size} geweigerd)"
+                    AppLanguage.DE -> "Keine gültigen Zeilen zum Importieren gefunden (${result.rejectedRows.size} abgelehnt)"
+                    AppLanguage.PL -> "Nie znaleziono prawidłowych wierszy do importu (odrzucono: ${result.rejectedRows.size})"
+                    AppLanguage.PT -> "Não foram encontradas linhas válidas para importar (${result.rejectedRows.size} rejeitadas)"
                 }
                 showToast(noAmountsError, isError = true)
                 return@launch

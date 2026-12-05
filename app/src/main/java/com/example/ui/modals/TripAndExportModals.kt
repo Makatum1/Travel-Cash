@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +115,9 @@ fun CreateTripModal(
     existingTrip: TripEntity? = null,
     existingParticipants: List<ParticipantEntity> = emptyList(),
     isFirstTrip: Boolean = false,
+    existingTotalSpent: Double = 0.0,
+    existingTotalIncome: Double = 0.0,
+    existingExpenseCount: Int = 0,
     onCreateTrip: (
         title: String,
         startDate: String,
@@ -138,6 +143,7 @@ fun CreateTripModal(
     }
     var baseCurrency by remember { mutableStateOf(existingTrip?.baseCurrency ?: "EUR") }
     var currencyExpanded by remember { mutableStateOf(false) }
+    var showCurrencyChangeConfirm by remember { mutableStateOf(false) }
 
     val participantNames = remember {
         val initialNames = if (existingParticipants.isNotEmpty()) {
@@ -578,15 +584,19 @@ fun CreateTripModal(
                                 AppLanguage.PL -> "Podróż ${LocalDate.now().year}"
                                 AppLanguage.PT -> "Viagem ${LocalDate.now().year}"
                             }
-                            onCreateTrip(
-                                title.ifBlank { defaultTripTitle },
-                                startDate,
-                                endDate,
-                                budgetVal,
-                                baseCurrency,
-                                finalParticipants.toList()
-                            )
-                            onDismiss()
+                            if (existingTrip != null && !baseCurrency.equals(existingTrip.baseCurrency, ignoreCase = true)) {
+                                showCurrencyChangeConfirm = true
+                            } else {
+                                onCreateTrip(
+                                    title.ifBlank { defaultTripTitle },
+                                    startDate,
+                                    endDate,
+                                    budgetVal,
+                                    baseCurrency,
+                                    finalParticipants.toList()
+                                )
+                                onDismiss()
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = TravelBlue),
                         modifier = Modifier.testTag("confirm_create_trip_button")
@@ -615,6 +625,111 @@ fun CreateTripModal(
             }
         }
         }
+    }
+
+    if (showCurrencyChangeConfirm && existingTrip != null) {
+        val oldCurr = existingTrip.baseCurrency
+        val newCurr = baseCurrency
+        val rate = CurrencyCatalog.getExchangeRateOrNull(oldCurr, newCurr)
+        val oldBudget = existingTrip.budget?.takeIf { it > 0.0 }
+        val newBudgetInput = budgetText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
+
+        val confirmTitle = when (currentLang) {
+            AppLanguage.ES -> "Confirmar cambio de moneda base"
+            AppLanguage.EN -> "Confirm base currency change"
+            AppLanguage.FR -> "Confirmer le changement de devise"
+            AppLanguage.IT -> "Conferma cambio valuta base"
+            AppLanguage.ZH -> "确认更改基准货币"
+            AppLanguage.NL -> "Basisvaluta wijzigen bevestigen"
+            AppLanguage.DE -> "Basiswährung ändern bestätigen"
+            AppLanguage.PL -> "Potwierdź zmianę waluty bazowej"
+            AppLanguage.PT -> "Confirmar alteração da moeda base"
+        }
+        val beforeAfterBody = buildString {
+            when (currentLang) {
+                AppLanguage.ES -> {
+                    appendLine("Vas a cambiar la moneda base de $oldCurr a $newCurr.")
+                    appendLine()
+                    appendLine("ANTES ($oldCurr):")
+                    appendLine("• Gastos ($existingExpenseCount): ${FormatUtils.formatCurrency(existingTotalSpent, oldCurr)}")
+                    appendLine("• Bote Común: ${FormatUtils.formatCurrency(existingTotalIncome, oldCurr)}")
+                    if (oldBudget != null) appendLine("• Presupuesto: ${FormatUtils.formatCurrency(oldBudget, oldCurr)}")
+                    appendLine()
+                    appendLine("DESPUÉS ($newCurr):")
+                    if (rate != null) {
+                        appendLine("• Equivalente actual de gastos: ${FormatUtils.formatCurrency(existingTotalSpent * rate, newCurr)} (tipo: ${String.format(Locale.US, "%.4f", rate)})")
+                        appendLine("• Equivalente actual de bote: ${FormatUtils.formatCurrency(existingTotalIncome * rate, newCurr)}")
+                    } else {
+                        appendLine("• Aviso: no hay tipo de cambio disponible entre $oldCurr y $newCurr.")
+                    }
+                    if (newBudgetInput != null) appendLine("• Presupuesto guardado: ${FormatUtils.formatCurrency(newBudgetInput, newCurr)}")
+                    appendLine()
+                    append("Nota: los gastos antiguos ya guardados conservan sus importes originales y no se modifican automáticamente.")
+                }
+                else -> {
+                    appendLine("Base currency will change from $oldCurr to $newCurr.")
+                    appendLine()
+                    appendLine("BEFORE ($oldCurr):")
+                    appendLine("• Spent ($existingExpenseCount): ${FormatUtils.formatCurrency(existingTotalSpent, oldCurr)}")
+                    appendLine("• Common Pot: ${FormatUtils.formatCurrency(existingTotalIncome, oldCurr)}")
+                    if (oldBudget != null) appendLine("• Budget: ${FormatUtils.formatCurrency(oldBudget, oldCurr)}")
+                    appendLine()
+                    appendLine("AFTER ($newCurr):")
+                    if (rate != null) {
+                        appendLine("• Equivalent spent: ${FormatUtils.formatCurrency(existingTotalSpent * rate, newCurr)} (rate: ${String.format(Locale.US, "%.4f", rate)})")
+                        appendLine("• Equivalent pot: ${FormatUtils.formatCurrency(existingTotalIncome * rate, newCurr)}")
+                    } else {
+                        appendLine("• Warning: no exchange rate available between $oldCurr and $newCurr.")
+                    }
+                    if (newBudgetInput != null) appendLine("• Saved budget: ${FormatUtils.formatCurrency(newBudgetInput, newCurr)}")
+                    appendLine()
+                    append("Note: existing saved expenses keep their original values and are not altered automatically.")
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showCurrencyChangeConfirm = false },
+            title = { Text(confirmTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(beforeAfterBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val budgetVal = budgetText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val finalParticipants = participantNames.toMutableList()
+                        if (newPersonInput.trim().isNotEmpty() && !finalParticipants.contains(newPersonInput.trim())) {
+                            finalParticipants.add(newPersonInput.trim())
+                        }
+                        if (finalParticipants.isEmpty()) {
+                            finalParticipants.add(texts.defaultTravelerName)
+                        }
+                        val defaultTripTitle = "Viaje ${LocalDate.now().year}"
+                        showCurrencyChangeConfirm = false
+                        onCreateTrip(
+                            title.ifBlank { defaultTripTitle },
+                            startDate,
+                            endDate,
+                            budgetVal,
+                            baseCurrency,
+                            finalParticipants.toList()
+                        )
+                        onDismiss()
+                    }
+                ) {
+                    Text(
+                        when (currentLang) {
+                            AppLanguage.ES -> "Confirmar cambio"
+                            AppLanguage.EN -> "Confirm change"
+                            else -> "Confirm"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCurrencyChangeConfirm = false }) {
+                    Text(texts.cancel)
+                }
+            }
+        )
     }
 }
 

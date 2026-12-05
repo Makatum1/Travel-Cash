@@ -65,6 +65,18 @@ data class ParsedCsvSheet(
     val isStandardAutoDetected: Boolean
 )
 
+data class CsvRejectedRow(
+    val rowNumber: Int,
+    val rawPreview: String,
+    val reason: String
+)
+
+data class CsvConversionResult(
+    val newParticipants: List<ParticipantEntity>,
+    val newExpenses: List<ExpenseEntity>,
+    val rejectedRows: List<CsvRejectedRow>
+)
+
 data class BackupPayload(
     val trips: List<TripEntity>,
     val participants: List<ParticipantEntity>,
@@ -602,9 +614,21 @@ object ExportImportManager {
         rows: List<List<String>>,
         mapping: CsvColumnMapping
     ): Pair<List<ParticipantEntity>, List<ExpenseEntity>> {
+        val detailed = convertRowsToEntitiesDetailed(tripId, baseCurrency, existingParticipants, rows, mapping)
+        return detailed.newParticipants to detailed.newExpenses
+    }
+
+    fun convertRowsToEntitiesDetailed(
+        tripId: String,
+        baseCurrency: String,
+        existingParticipants: List<ParticipantEntity>,
+        rows: List<List<String>>,
+        mapping: CsvColumnMapping
+    ): CsvConversionResult {
         val allParticipants = existingParticipants.toMutableList()
         val createdParticipants = mutableListOf<ParticipantEntity>()
         val createdExpenses = mutableListOf<ExpenseEntity>()
+        val rejectedRows = mutableListOf<CsvRejectedRow>()
 
         fun getOrCreateParticipant(rawName: String): String {
             val clean = rawName.trim().ifEmpty { "Viajero 1" }
@@ -625,12 +649,28 @@ object ExportImportManager {
             return newPart.id
         }
 
+        // Paso 1: Leer TODOS los participantes del CSV antes de repartir gastos
+        if (mapping.paidByColIndex >= 0) {
+            rows.forEach { row ->
+                val rawPayer = if (mapping.paidByColIndex in row.indices) row[mapping.paidByColIndex].trim() else ""
+                if (rawPayer.isNotBlank()) {
+                    getOrCreateParticipant(rawPayer)
+                }
+            }
+        }
+
         if (allParticipants.isEmpty()) {
             getOrCreateParticipant("Viajero principal")
         }
 
+        val finalPartIds = allParticipants.map { it.id }
+        val finalCount = finalPartIds.size.coerceAtLeast(1)
+
+        // Paso 2: Validar cada fila (importe, fecha y tipo de cambio) y registrar filas rechazadas
         rows.forEachIndexed { index, row ->
             fun col(idx: Int): String = if (idx in row.indices) row[idx].trim() else ""
+            val rowNum = index + 2 // +1 por cabecera, +1 por base 1
+            val preview = row.take(4).joinToString(" | ").take(60)
 
             val rawAmountStr = col(mapping.amountColIndex)
                 .replace("€", "")
@@ -648,18 +688,64 @@ object ExportImportManager {
                     }
                 }
 
-            val amount = rawAmountStr.toDoubleOrNull() ?: return@forEachIndexed
-            if (amount <= 0.0) return@forEachIndexed
+            val amount = rawAmountStr.toDoubleOrNull()
+            if (amount == null || amount.isNaN() || amount.isInfinite() || amount <= 0.0) {
+                rejectedRows.add(
+                    CsvRejectedRow(
+                        rowNumber = rowNum,
+                        rawPreview = preview,
+                        reason = "Importe inválido (${col(mapping.amountColIndex).ifBlank { "vacío" }})"
+                    )
+                )
+                return@forEachIndexed
+            }
 
             val rawDate = col(mapping.dateColIndex)
-            val dateIso = if (rawDate.isNotBlank()) {
-                FormatUtils.parseFlexibleDateToIso(rawDate)
+            val dateIso = if (mapping.dateColIndex >= 0) {
+                val parsedDate = FormatUtils.parseFlexibleDateToIsoOrNull(rawDate)
+                if (parsedDate == null) {
+                    rejectedRows.add(
+                        CsvRejectedRow(
+                            rowNumber = rowNum,
+                            rawPreview = preview,
+                            reason = "Fecha inválida (${rawDate.ifBlank { "vacía" }})"
+                        )
+                    )
+                    return@forEachIndexed
+                }
+                parsedDate
             } else {
                 LocalDate.now().toString()
             }
 
-            val currency = col(mapping.currencyColIndex).uppercase(Locale.ROOT).takeIf { it.length == 3 } ?: baseCurrency
-            val rate = CurrencyCatalog.getDefaultExchangeRate(currency, baseCurrency)
+            val rawCurr = col(mapping.currencyColIndex).uppercase(Locale.ROOT)
+            val currency = if (mapping.currencyColIndex >= 0 && rawCurr.isNotBlank()) {
+                if (rawCurr.length != 3) {
+                    rejectedRows.add(
+                        CsvRejectedRow(
+                            rowNumber = rowNum,
+                            rawPreview = preview,
+                            reason = "Moneda inválida ($rawCurr)"
+                        )
+                    )
+                    return@forEachIndexed
+                }
+                rawCurr
+            } else {
+                baseCurrency
+            }
+
+            val rate = CurrencyCatalog.getExchangeRateOrNull(currency, baseCurrency)
+            if (rate == null) {
+                rejectedRows.add(
+                    CsvRejectedRow(
+                        rowNumber = rowNum,
+                        rawPreview = preview,
+                        reason = "Sin tipo de cambio para $currency → $baseCurrency"
+                    )
+                )
+                return@forEachIndexed
+            }
             val amountBase = round2(amount * rate)
 
             val rawCat = col(mapping.categoryColIndex)
@@ -685,12 +771,10 @@ object ExportImportManager {
             val lon = col(mapping.lonColIndex).replace(",", ".").toDoubleOrNull()
 
             val expId = "exp-csv-${System.currentTimeMillis()}-$index"
-            val currentPartIds = allParticipants.map { it.id }
-            val count = currentPartIds.size.coerceAtLeast(1)
-            val perPerson = round2(amountBase / count)
-            val pct = round2(100.0 / count)
-            val splits = currentPartIds.mapIndexed { sIdx, pid ->
-                val splitAmt = if (sIdx == count - 1) round2(amountBase - perPerson * (count - 1)) else perPerson
+            val perPerson = round2(amountBase / finalCount)
+            val pct = round2(100.0 / finalCount)
+            val splits = finalPartIds.mapIndexed { sIdx, pid ->
+                val splitAmt = if (sIdx == finalCount - 1) round2(amountBase - perPerson * (finalCount - 1)) else perPerson
                 ExpenseSplit(
                     id = "$expId-s-$sIdx",
                     expenseId = expId,
@@ -725,28 +809,11 @@ object ExportImportManager {
             )
         }
 
-        // Re-ajustar splits para que todos los gastos importados incluyan a todos los participantes detectados en el CSV
-        val finalPartIds = allParticipants.map { it.id }
-        val finalCount = finalPartIds.size.coerceAtLeast(1)
-        val normalizedExpenses = createdExpenses.map { exp ->
-            val perPerson = round2(exp.amountInBaseCurrency / finalCount)
-            val pct = round2(100.0 / finalCount)
-            val updatedSplits = finalPartIds.mapIndexed { sIdx, pid ->
-                val splitAmt = if (sIdx == finalCount - 1) {
-                    round2(exp.amountInBaseCurrency - perPerson * (finalCount - 1))
-                } else perPerson
-                ExpenseSplit(
-                    id = "${exp.id}-s-$sIdx",
-                    expenseId = exp.id,
-                    participantId = pid,
-                    amount = splitAmt,
-                    percentage = pct
-                )
-            }
-            exp.copy(splits = updatedSplits)
-        }
-
-        return createdParticipants to normalizedExpenses
+        return CsvConversionResult(
+            newParticipants = createdParticipants,
+            newExpenses = createdExpenses,
+            rejectedRows = rejectedRows
+        )
     }
 
     // =========================================================================
@@ -775,13 +842,11 @@ object ExportImportManager {
             .filter { !CategoryCatalog.isDebtSettlementExpense(it) }
             .sumOf { it.amountInBaseCurrency }
         val totalIncome = incomes.sumOf { it.amount }
-        val boteExpenses = expenses.filter { it.paidById == DebtCalculator.BOTE_COMUN_ID }.sumOf { it.amountInBaseCurrency }
-        val commonPotBalance = totalIncome - boteExpenses
-        val extraBalance = if (trip.budget != null && trip.budget > 0) {
-            trip.budget - totalSpent + totalIncome
-        } else {
-            totalIncome - totalSpent
-        }
+        val commonPotBalance = debtResult.availableBote
+        val totalPendingDebts = round2(
+            debtResult.participantBalances.sumOf { kotlin.math.max(0.0, -it.netBalance) }
+        )
+        val extraBalance = round2(commonPotBalance - totalPendingDebts)
         val timePattern = when (locale.language.lowercase(Locale.ROOT)) {
             "zh" -> "yyyy/MM/dd HH:mm"
             "de", "pl" -> "dd.MM.yyyy HH:mm"
@@ -1063,7 +1128,7 @@ object ExportImportManager {
 
         val row2Cards = listOf(
             MetricCard(texts.potContributions, "+${FormatUtils.formatCurrency(totalIncome, trip.baseCurrency, locale)}", "#F0FDF4", "#86EFAC", "#15803D", "#14532D"),
-            MetricCard(texts.spentFromPot, FormatUtils.formatCurrency(boteExpenses, trip.baseCurrency, locale), "#FFFBEB", "#FDE68A", "#B45309", "#78350F"),
+            MetricCard(texts.spentFromPot, FormatUtils.formatCurrency(debtResult.totalSpentFromBoteDirectly, trip.baseCurrency, locale), "#FFFBEB", "#FDE68A", "#B45309", "#78350F"),
             if (commonPotBalance >= 0) {
                 MetricCard(texts.currentPotBalance, FormatUtils.formatSignedCurrency(commonPotBalance, trip.baseCurrency, locale), "#ECFDF5", "#6EE7B7", "#047857", "#065F46")
             } else {
