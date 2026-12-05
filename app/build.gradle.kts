@@ -5,7 +5,6 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
@@ -89,14 +88,6 @@ android {
   }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
-
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 val copyTravelCashReleaseApk =
@@ -112,15 +103,16 @@ val copyTravelCashReleaseApk =
 
         val defaultCustomDirStr =
           providers.gradleProperty("TRAVEL_CASH_CUSTOM_APK_DIR").orNull
-            ?: "C:/Users/perez/Desktop/basura/Aplicaciones/TravelCash"
-        try {
-          val customDir = file(defaultCustomDirStr)
-          customDir.mkdirs()
-          val customApk = file("${customDir.absolutePath}/TravelCash.apk")
-          sourceApk.copyTo(customApk, overwrite = true)
-          logger.lifecycle("TravelCash.apk guardado y sobreescrito con éxito en: ${customApk.absolutePath}")
-        } catch (e: Exception) {
-          logger.warn("No se pudo copiar el APK al directorio personalizado: ${e.message}")
+        if (!defaultCustomDirStr.isNullOrBlank()) {
+          try {
+            val customDir = file(defaultCustomDirStr)
+            customDir.mkdirs()
+            val customApk = file("${customDir.absolutePath}/TravelCash.apk")
+            sourceApk.copyTo(customApk, overwrite = true)
+            logger.lifecycle("TravelCash.apk guardado y sobreescrito con éxito en: ${customApk.absolutePath}")
+          } catch (e: Exception) {
+            logger.warn("No se pudo copiar el APK al directorio personalizado: ${e.message}")
+          }
         }
       }
     }
@@ -132,7 +124,7 @@ val bundleTravelCashProjectZip =
     archiveFileName.set("TravelCash.zip")
     val defaultCustomDirStr =
       providers.gradleProperty("TRAVEL_CASH_CUSTOM_APK_DIR").orNull
-        ?: "C:/Users/perez/Desktop/basura/Aplicaciones/TravelCash"
+        ?: layout.buildDirectory.dir("outputs/travelcash").get().asFile.absolutePath
     destinationDirectory.set(file(defaultCustomDirStr))
 
     from(rootDir) {
@@ -140,7 +132,16 @@ val bundleTravelCashProjectZip =
       exclude("**/.gradle/**")
       exclude("**/.idea/**")
       exclude("**/.git/**")
+      exclude("**/.antigravity/**")
+      exclude("**/.aistudio/**")
+      exclude("**/.kotlin/**")
+      exclude("**/.env")
+      exclude("**/.env.*")
       exclude("**/local.properties")
+      exclude("**/*.jks")
+      exclude("**/*.keystore")
+      exclude("**/*.p12")
+      exclude("**/*.pfx")
       exclude("**/*.apk")
       exclude("**/*.aab")
       exclude("**/*.zip")
@@ -183,18 +184,6 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
-
-  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-  // Sign-In via Credential Manager:
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
-  // implementation(libs.firebase.appcheck.recaptcha)
-  // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.logging.interceptor)

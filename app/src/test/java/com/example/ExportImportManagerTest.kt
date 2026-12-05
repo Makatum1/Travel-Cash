@@ -227,4 +227,34 @@ class ExportImportManagerTest {
         assertEquals(0.0, p1Balance.netBalance, 0.01)
         assertEquals(0.0, p2Balance.netBalance, 0.01)
     }
+
+    @Test
+    fun `generateTripExpensesCsv neutralizes spreadsheet formula injection`() {
+        val (trips, parts, expsAndIncs) = sampleData()
+        val trip1 = trips.first()
+        val evilExp = expsAndIncs.first[0].copy(
+            placeName = "=CMD|' /C calc'!A0",
+            notes = "+SUM(1,2)",
+            category = "@evil"
+        )
+        val csv = ExportImportManager.generateTripExpensesCsv(
+            trip = trip1,
+            participants = parts.filter { it.tripId == trip1.id },
+            expenses = listOf(evilExp)
+        )
+        assertTrue(csv.contains("'=CMD"))
+        assertTrue(csv.contains("'+SUM"))
+        assertTrue(csv.contains("'@evil"))
+    }
+
+    @Test(expected = SecurityException::class)
+    fun `readTripsFromBytes rejects zip slip traversal entries`() {
+        val baos = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zipOut ->
+            zipOut.putNextEntry(java.util.zip.ZipEntry("../evil.json"))
+            zipOut.write("{}".toByteArray())
+            zipOut.closeEntry()
+        }
+        ExportImportManager.readTripsFromBytes(baos.toByteArray())
+    }
 }

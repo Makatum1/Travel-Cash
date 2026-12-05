@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.DatePickerDialog
 import android.graphics.Bitmap
 import android.net.Uri
-import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -371,9 +370,7 @@ fun AddExpenseModal(
 
     // Estado de división (Splits)
     var splitMode by remember(existingExpense?.id) {
-        val loaded = SplitMode.fromStorage(existingExpense?.splitMode)
-        Log.d("AddExpenseModal", "Loaded splitMode=$loaded for expense=${existingExpense?.id} (raw=${existingExpense?.splitMode})")
-        mutableStateOf(loaded)
+        mutableStateOf(SplitMode.fromStorage(existingExpense?.splitMode))
     }
     val includedParticipantIds = remember {
         val map = mutableStateMapOf<String, Boolean>()
@@ -392,9 +389,6 @@ fun AddExpenseModal(
             val existingAmt = existingExpense?.splits?.find { it.participantId == p.id }?.amount
             val formatted = existingAmt?.let { String.format(Locale.US, "%.2f", it) } ?: ""
             map[p.id] = formatted
-            if (existingExpense != null) {
-                Log.d("AddExpenseModal", "Loaded exactSplit[${p.name}]=$formatted (raw=$existingAmt)")
-            }
         }
         map
     }
@@ -407,9 +401,6 @@ fun AddExpenseModal(
             val resolvedPct = existingPct ?: if (hasExistingSplits) 0.0 else defaultPct
             val formatted = String.format(Locale.US, "%.1f", resolvedPct)
             map[p.id] = formatted
-            if (existingExpense != null) {
-                Log.d("AddExpenseModal", "Loaded pctSplit[${p.name}]=$formatted (raw=$existingPct)")
-            }
         }
         map
     }
@@ -1947,10 +1938,6 @@ fun AddExpenseModal(
                                             percentage = pct
                                         )
                                     }
-                                    Log.d(
-                                        "AddExpenseModal",
-                                        "Saving EXACT splits: " + exactSplits.joinToString { "${it.participantId}=${it.amount}" }
-                                    )
                                     exactSplits
                                 }
 
@@ -1984,10 +1971,6 @@ fun AddExpenseModal(
                                             percentage = pct
                                         )
                                     }
-                                    Log.d(
-                                        "AddExpenseModal",
-                                        "Saving PERCENTAGE splits: " + pctSplits.joinToString { "${it.participantId}=${it.percentage}%" }
-                                    )
                                     pctSplits
                                 }
                             }
@@ -2036,7 +2019,6 @@ fun AddExpenseModal(
                                 prorationDays = prorationDaysText.toIntOrNull()?.takeIf { it > 1 },
                                 createdAt = existingExpense?.createdAt ?: System.currentTimeMillis()
                             )
-                            Log.d("AddExpenseModal", "Saving expense=${newExpense.id} with splitMode=${newExpense.splitMode}")
                             onClearPlaceSuggestions()
                             onSaveExpense(newExpense, isEdit)
                             onDismiss()

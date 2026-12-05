@@ -33,7 +33,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.URL
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -152,55 +151,97 @@ object ExportImportManager {
         outputStream.flush()
     }
 
+    private const val MAX_IMPORT_FILE_BYTES: Long = 100L * 1024 * 1024 // 100 MB
+    private const val MAX_ZIP_ENTRIES: Int = 5000
+    private const val MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES: Long = 50L * 1024 * 1024 // 50 MB por archivo
+    private const val MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES: Long = 250L * 1024 * 1024 // 250 MB total
+
     /**
-     * Lee un archivo .zip o .json desde un InputStream y extrae todos los paquetes de viajes.
+     * Lee un archivo .zip o .json desde un InputStream respetando el límite máximo de tamaño
+     * y extrae todos los paquetes de viajes.
      */
     fun readTripsFromZip(inputStream: InputStream): List<TripPackage> {
-        val bytes = inputStream.readBytes()
-        return readTripsFromBytes(bytes)
+        val baos = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var totalRead = 0L
+        var n: Int
+        while (inputStream.read(buffer).also { n = it } != -1) {
+            totalRead += n
+            if (totalRead > MAX_IMPORT_FILE_BYTES) {
+                throw SecurityException("El archivo supera el límite máximo permitido de importación.")
+            }
+            baos.write(buffer, 0, n)
+        }
+        return readTripsFromBytes(baos.toByteArray())
     }
 
     /**
      * Detecta automáticamente si los bytes corresponden a un archivo .zip (con uno o varios .json dentro)
      * o a un archivo .json individual exportado directamente desde un viaje, y extrae todos los viajes válidos.
+     * Incluye protección frente a Zip Bomb, exceso de entradas y Zip Slip.
      */
     fun readTripsFromBytes(bytes: ByteArray): List<TripPackage> {
         if (bytes.isEmpty()) return emptyList()
+        if (bytes.size.toLong() > MAX_IMPORT_FILE_BYTES) {
+            throw SecurityException("El archivo supera el límite máximo permitido de importación.")
+        }
         val results = mutableListOf<TripPackage>()
         val isZipHeader = bytes.size >= 2 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
 
         if (isZipHeader) {
-            runCatching {
-                ZipInputStream(ByteArrayInputStream(bytes)).use { zipIn ->
-                    val buffer = ByteArray(8192)
-                    var entry = zipIn.nextEntry
-                    while (entry != null) {
-                        val entryName = entry.name
-                        if (!entry.isDirectory && !entryName.startsWith("__MACOSX/", ignoreCase = true)) {
-                            val entryBaos = ByteArrayOutputStream()
-                            var read: Int
-                            while (zipIn.read(buffer).also { read = it } != -1) {
-                                entryBaos.write(buffer, 0, read)
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zipIn ->
+                val buffer = ByteArray(8192)
+                var entry = zipIn.nextEntry
+                var entryCount = 0
+                var totalUncompressedBytes = 0L
+
+                while (entry != null) {
+                    entryCount++
+                    if (entryCount > MAX_ZIP_ENTRIES) {
+                        throw SecurityException("El archivo ZIP supera el número máximo de archivos permitido ($MAX_ZIP_ENTRIES).")
+                    }
+                    val entryName = entry.name
+                    val isUnsafePath = entryName.contains("..") ||
+                        entryName.startsWith("/") ||
+                        entryName.startsWith("\\")
+                    if (isUnsafePath) {
+                        throw SecurityException("Ruta no válida dentro del archivo ZIP.")
+                    }
+
+                    if (!entry.isDirectory && !entryName.startsWith("__MACOSX/", ignoreCase = true)) {
+                        val entryBaos = ByteArrayOutputStream()
+                        var entryBytes = 0L
+                        var read: Int
+                        while (zipIn.read(buffer).also { read = it } != -1) {
+                            entryBytes += read
+                            totalUncompressedBytes += read
+                            if (entryBytes > MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES ||
+                                totalUncompressedBytes > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES
+                            ) {
+                                throw SecurityException("El contenido descomprimido del ZIP supera el límite permitido.")
                             }
-                            val rawText = entryBaos.toString(Charsets.UTF_8.name())
-                                .trimStart('\uFEFF')
-                                .trim()
-                            val looksLikeJson = entryName.endsWith(".json", ignoreCase = true) ||
-                                entryName.endsWith(".txt", ignoreCase = true) ||
-                                rawText.startsWith("{") ||
-                                rawText.startsWith("[")
-                            if (looksLikeJson && rawText.isNotEmpty()) {
+                            entryBaos.write(buffer, 0, read)
+                        }
+                        val rawText = entryBaos.toString(Charsets.UTF_8.name())
+                            .trimStart('\uFEFF')
+                            .trim()
+                        val looksLikeJson = entryName.endsWith(".json", ignoreCase = true) ||
+                            entryName.endsWith(".txt", ignoreCase = true) ||
+                            rawText.startsWith("{") ||
+                            rawText.startsWith("[")
+                        if (looksLikeJson && rawText.isNotEmpty()) {
+                            runCatching {
                                 results.addAll(extractPackagesFromJson(rawText))
                             }
                         }
-                        zipIn.closeEntry()
-                        entry = zipIn.nextEntry
                     }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
                 }
             }
         }
 
-        if (results.isEmpty()) {
+        if (results.isEmpty() && !isZipHeader) {
             val rawText = String(bytes, Charsets.UTF_8)
                 .trimStart('\uFEFF')
                 .trim()
@@ -329,11 +370,23 @@ object ExportImportManager {
     }
 
     private fun escapeCsv(value: String): String {
-        val clean = value.replace("\r", " ").replace("\n", " ")
-        return if (clean.contains(",") || clean.contains("\"") || clean.contains(";")) {
-            "\"${clean.replace("\"", "\"\"")}\""
+        val normalized = value.replace("\r", " ").replace("\n", " ")
+        val trimmedStart = normalized.trimStart()
+        val neutralized = if (
+            trimmedStart.startsWith("=") ||
+            trimmedStart.startsWith("+") ||
+            trimmedStart.startsWith("-") ||
+            trimmedStart.startsWith("@") ||
+            normalized.startsWith("\t")
+        ) {
+            "'$normalized"
         } else {
-            clean
+            normalized
+        }
+        return if (neutralized.contains(",") || neutralized.contains("\"") || neutralized.contains(";")) {
+            "\"${neutralized.replace("\"", "\"\"")}\""
+        } else {
+            neutralized
         }
     }
 
@@ -1377,11 +1430,18 @@ object ExportImportManager {
             uri.scheme == "content" -> context?.contentResolver?.openInputStream(uri)
             uri.scheme == "file" || uri.scheme == null -> {
                 val path = uri.path ?: uriString
-                val file = File(path)
+                if (context == null) return null
+                val targetCanonical = runCatching { File(path).canonicalPath }.getOrNull() ?: return null
+                val allowedDirs = listOfNotNull(
+                    runCatching { context.filesDir.canonicalPath }.getOrNull(),
+                    runCatching { context.cacheDir.canonicalPath }.getOrNull()
+                )
+                val isInsideAppStorage = allowedDirs.any { dir ->
+                    targetCanonical == dir || targetCanonical.startsWith("$dir${File.separator}")
+                }
+                if (!isInsideAppStorage) return null
+                val file = File(targetCanonical)
                 if (file.exists() && file.canRead()) file.inputStream() else null
-            }
-            uri.scheme == "http" || uri.scheme == "https" -> {
-                URL(uriString).openStream()
             }
             else -> null
         }
@@ -1452,7 +1512,7 @@ object ExportImportManager {
 
             decodedBitmap
         } catch (e: Throwable) {
-            Log.w("ExportImportManager", "Error al procesar imagen para PDF: $uriString", e)
+            Log.w("ExportImportManager", "Error al procesar imagen para PDF")
             null
         }
     }

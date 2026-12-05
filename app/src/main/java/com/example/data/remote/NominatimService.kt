@@ -260,11 +260,6 @@ object NominatimService {
 
                     val addressOnly = extractFormattedAddress(fullAddress, placeTitle, fullAddress)
 
-                    android.util.Log.d(
-                        "NominatimService",
-                        "Geocoder: Query='$cleanQuery' -> Feature='$feature', Line0='$fullLine0' => Title='$placeTitle', Address='$addressOnly'"
-                    )
-
                     val euclid = if (userLat != null && userLon != null) {
                         sqrt((lat - userLat).pow(2.0) + (lon - userLon).pow(2.0))
                     } else null
@@ -359,11 +354,6 @@ object NominatimService {
                             )
 
                             val addressOnly = extractFormattedAddress(displayName, placeTitle, displayName)
-
-                            android.util.Log.d(
-                                "NominatimService",
-                                "Nominatim: Query='$cleanQuery' -> nameProp='$nameProp', firstSegment='$firstSegment' => Title='$placeTitle', Address='$addressOnly'"
-                            )
 
                             val euclid = if (userLat != null && userLon != null) {
                                 sqrt((lat - userLat).pow(2.0) + (lon - userLon).pow(2.0))

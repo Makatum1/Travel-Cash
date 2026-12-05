@@ -331,11 +331,6 @@ class TravelCashViewModel(application: Application) : AndroidViewModel(applicati
         // Bajo ningún concepto se muestra -208€ (los 204€ de U2 y 4€ de U3 quedan totalmente aislados y excluidos).
         val saldoExtraCaja = availableBote - totalDeudasPendientes
 
-        android.util.Log.d(
-            "TravelCashViewModel",
-            "SaldoExtraCaja: totalBoteIncome=$totalBoteIncome, availableBote=$availableBote, deudasPendientes=$totalDeudasPendientes, saldoExtraCaja=$saldoExtraCaja"
-        )
-
         TravelCashUiState(
             trips = trips,
             activeTripId = resolvedId,
