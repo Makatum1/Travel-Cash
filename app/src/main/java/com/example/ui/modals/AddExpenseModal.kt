@@ -386,20 +386,30 @@ fun AddExpenseModal(
         }
         map
     }
-    val exactSplitInputs = remember {
+    val exactSplitInputs = remember(existingExpense?.id) {
         val map = mutableStateMapOf<String, String>()
         participants.forEach { p ->
             val existingAmt = existingExpense?.splits?.find { it.participantId == p.id }?.amount
-            map[p.id] = existingAmt?.let { String.format(Locale.US, "%.2f", it) } ?: ""
+            val formatted = existingAmt?.let { String.format(Locale.US, "%.2f", it) } ?: ""
+            map[p.id] = formatted
+            if (existingExpense != null) {
+                Log.d("AddExpenseModal", "Loaded exactSplit[${p.name}]=$formatted (raw=$existingAmt)")
+            }
         }
         map
     }
-    val pctSplitInputs = remember {
+    val pctSplitInputs = remember(existingExpense?.id) {
         val map = mutableStateMapOf<String, String>()
         val defaultPct = if (participants.isNotEmpty()) 100.0 / participants.size else 100.0
+        val hasExistingSplits = existingExpense != null && existingExpense.splits.isNotEmpty()
         participants.forEach { p ->
             val existingPct = existingExpense?.splits?.find { it.participantId == p.id }?.percentage
-            map[p.id] = String.format(Locale.US, "%.1f", existingPct ?: defaultPct)
+            val resolvedPct = existingPct ?: if (hasExistingSplits) 0.0 else defaultPct
+            val formatted = String.format(Locale.US, "%.1f", resolvedPct)
+            map[p.id] = formatted
+            if (existingExpense != null) {
+                Log.d("AddExpenseModal", "Loaded pctSplit[${p.name}]=$formatted (raw=$existingPct)")
+            }
         }
         map
     }
@@ -1925,19 +1935,23 @@ fun AddExpenseModal(
                                         }
                                         return@Button
                                     }
-                                    participants.mapIndexedNotNull { idx, p ->
-                                        val amt = exactSplitInputs[p.id]?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
-                                        if (amt <= 0.0) null else {
-                                            val pct = if (amountInBase > 0) (amt / amountInBase) * 100.0 else 0.0
-                                            ExpenseSplit(
-                                                id = "$expId-s-$idx",
-                                                expenseId = expId,
-                                                participantId = p.id,
-                                                amount = amt,
-                                                percentage = pct
-                                            )
-                                        }
+                                    val exactSplits = participants.mapIndexed { idx, p ->
+                                        val amt = (exactSplitInputs[p.id]?.replace(",", ".")?.toDoubleOrNull() ?: 0.0)
+                                            .coerceAtLeast(0.0)
+                                        val pct = if (amountInBase > 0) (amt / amountInBase) * 100.0 else 0.0
+                                        ExpenseSplit(
+                                            id = "$expId-s-$idx",
+                                            expenseId = expId,
+                                            participantId = p.id,
+                                            amount = amt,
+                                            percentage = pct
+                                        )
                                     }
+                                    Log.d(
+                                        "AddExpenseModal",
+                                        "Saving EXACT splits: " + exactSplits.joinToString { "${it.participantId}=${it.amount}" }
+                                    )
+                                    exactSplits
                                 }
 
                                 SplitMode.PERCENTAGE -> {
@@ -1958,19 +1972,23 @@ fun AddExpenseModal(
                                         }
                                         return@Button
                                     }
-                                    participants.mapIndexedNotNull { idx, p ->
-                                        val pct = pctSplitInputs[p.id]?.replace(",", ".")?.toDoubleOrNull() ?: 0.0
-                                        if (pct <= 0.0) null else {
-                                            val amt = ((amountInBase * pct / 100.0) * 100.0).roundToLong() / 100.0
-                                            ExpenseSplit(
-                                                id = "$expId-s-$idx",
-                                                expenseId = expId,
-                                                participantId = p.id,
-                                                amount = amt,
-                                                percentage = pct
-                                            )
-                                        }
+                                    val pctSplits = participants.mapIndexed { idx, p ->
+                                        val pct = (pctSplitInputs[p.id]?.replace(",", ".")?.toDoubleOrNull() ?: 0.0)
+                                            .coerceAtLeast(0.0)
+                                        val amt = ((amountInBase * pct / 100.0) * 100.0).roundToLong() / 100.0
+                                        ExpenseSplit(
+                                            id = "$expId-s-$idx",
+                                            expenseId = expId,
+                                            participantId = p.id,
+                                            amount = amt,
+                                            percentage = pct
+                                        )
                                     }
+                                    Log.d(
+                                        "AddExpenseModal",
+                                        "Saving PERCENTAGE splits: " + pctSplits.joinToString { "${it.participantId}=${it.percentage}%" }
+                                    )
+                                    pctSplits
                                 }
                             }
 

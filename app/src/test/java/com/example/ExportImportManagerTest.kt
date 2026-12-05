@@ -191,4 +191,40 @@ class ExportImportManagerTest {
         assertEquals("EXACT", restored.expenses.first { it.id == expExact.id }.splitMode)
         assertEquals("PERCENTAGE", restored.expenses.first { it.id == expPct.id }.splitMode)
     }
+
+    @Test
+    fun `zero percent and zero exact amount splits are preserved in serialization and debt calculation`() {
+        val (trips, parts, expsAndIncs) = sampleData()
+        val trip1 = trips.first()
+        val tripParts = parts.filter { it.tripId == trip1.id }
+        val expZeroPct = expsAndIncs.first[0].copy(
+            id = "e-zero-pct",
+            amount = 100.0,
+            amountInBaseCurrency = 100.0,
+            splitMode = "PERCENTAGE",
+            splits = listOf(
+                ExpenseSplit("e-zero-pct-s0", "e-zero-pct", "p1", 100.0, 100.0),
+                ExpenseSplit("e-zero-pct-s1", "e-zero-pct", "p2", 0.0, 0.0)
+            )
+        )
+
+        val json = ExportImportManager.exportFullBackupJson(
+            trips = listOf(trip1),
+            participants = tripParts,
+            expenses = listOf(expZeroPct),
+            incomes = emptyList()
+        )
+        val restored = ExportImportManager.parseFullBackupJson(json)
+        val restoredExp = restored.expenses.first()
+        assertEquals(2, restoredExp.splits.size)
+        val p2Split = restoredExp.splits.first { it.participantId == "p2" }
+        assertEquals(0.0, p2Split.amount, 0.001)
+        assertEquals(0.0, p2Split.percentage, 0.001)
+
+        val debtResult = DebtCalculator.calculateDebtBalances(tripParts, listOf(restoredExp), emptyList())
+        val p1Balance = debtResult.participantBalances.first { it.participantId == "p1" }
+        val p2Balance = debtResult.participantBalances.first { it.participantId == "p2" }
+        assertEquals(0.0, p1Balance.netBalance, 0.01)
+        assertEquals(0.0, p2Balance.netBalance, 0.01)
+    }
 }
