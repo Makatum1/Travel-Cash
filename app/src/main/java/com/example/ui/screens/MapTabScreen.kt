@@ -104,11 +104,10 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 enum class OsmMapLayerType {
-    GOOGLE_ROADMAP,
-    GOOGLE_SATELLITE,
-    GOOGLE_TERRAIN,
     GEOAPIFY_BRIGHT,
-    OPEN_STREET_MAP
+    OPEN_STREET_MAP,
+    SATELLITE,
+    TERRAIN
 }
 
 @Composable
@@ -193,77 +192,49 @@ fun MapTabScreen(
         mutableStateOf<ExpenseEntity?>(null)
     }
     var expandedCategoryKey by remember { mutableStateOf<String?>(null) }
-    var currentLayerType by remember { mutableStateOf(OsmMapLayerType.GOOGLE_ROADMAP) }
+    val geoapifyApiKey = remember { com.example.data.remote.GeoapifyKeyProvider.getApiKey() }
+    var currentLayerType by remember {
+        mutableStateOf(
+            if (geoapifyApiKey.isNotBlank()) OsmMapLayerType.GEOAPIFY_BRIGHT else OsmMapLayerType.OPEN_STREET_MAP
+        )
+    }
     var showLayerMenu by remember { mutableStateOf(false) }
 
-    // Idioma del sistema para etiquetas y topónimos
-    val systemLanguageTag = remember {
-        val loc = java.util.Locale.getDefault()
-        if (loc.toLanguageTag().isNotBlank()) loc.toLanguageTag() else "es-ES"
+    // Fuentes de mapas autorizadas y abiertas (Geoapify, OpenStreetMap, Esri World Imagery, OpenTopoMap)
+    val esriSatelliteTileSource = remember {
+        object : OnlineTileSourceBase(
+            "EsriWorldImagery",
+            0, 19, 256, ".jpg",
+            arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/")
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "$baseUrl$zoom/$y/$x"
+            }
+        }
     }
 
-    // Fuentes de mapas OpenSource / Web Tiles optimizadas con el idioma del sistema
-    val googleRoadmapTileSource = remember(systemLanguageTag) {
+    val openTopoTileSource = remember {
         object : OnlineTileSourceBase(
-            "GoogleRoadmap",
-            0, 20, 256, ".png",
+            "OpenTopoMap",
+            0, 17, 256, ".png",
             arrayOf(
-                "https://mt0.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
-                "https://mt1.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
-                "https://mt2.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
-                "https://mt3.google.com/vt/lyrs=m&hl=$systemLanguageTag&"
+                "https://a.tile.opentopomap.org/",
+                "https://b.tile.opentopomap.org/",
+                "https://c.tile.opentopomap.org/"
             )
         ) {
             override fun getTileURLString(pMapTileIndex: Long): String {
                 val zoom = MapTileIndex.getZoom(pMapTileIndex)
                 val x = MapTileIndex.getX(pMapTileIndex)
                 val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}x=$x&y=$y&z=$zoom"
+                return "$baseUrl$zoom/$x/$y.png"
             }
         }
     }
 
-    val googleSatelliteTileSource = remember(systemLanguageTag) {
-        object : OnlineTileSourceBase(
-            "GoogleSatelliteHybrid",
-            0, 20, 256, ".png",
-            arrayOf(
-                "https://mt0.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
-                "https://mt1.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
-                "https://mt2.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
-                "https://mt3.google.com/vt/lyrs=y&hl=$systemLanguageTag&"
-            )
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                val zoom = MapTileIndex.getZoom(pMapTileIndex)
-                val x = MapTileIndex.getX(pMapTileIndex)
-                val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}x=$x&y=$y&z=$zoom"
-            }
-        }
-    }
-
-    val googleTerrainTileSource = remember(systemLanguageTag) {
-        object : OnlineTileSourceBase(
-            "GoogleTerrain",
-            0, 20, 256, ".png",
-            arrayOf(
-                "https://mt0.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
-                "https://mt1.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
-                "https://mt2.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
-                "https://mt3.google.com/vt/lyrs=p&hl=$systemLanguageTag&"
-            )
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                val zoom = MapTileIndex.getZoom(pMapTileIndex)
-                val x = MapTileIndex.getX(pMapTileIndex)
-                val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}x=$x&y=$y&z=$zoom"
-            }
-        }
-    }
-
-    val geoapifyApiKey = remember { com.example.data.remote.GeoapifyKeyProvider.getApiKey() }
     val geoapifyTileSource = remember(geoapifyApiKey) {
         object : OnlineTileSourceBase(
             "GeoapifyBright",
@@ -280,11 +251,10 @@ fun MapTabScreen(
     }
 
     val activeTileSource: ITileSource = when (currentLayerType) {
-        OsmMapLayerType.GOOGLE_ROADMAP -> googleRoadmapTileSource
-        OsmMapLayerType.GOOGLE_SATELLITE -> googleSatelliteTileSource
-        OsmMapLayerType.GOOGLE_TERRAIN -> googleTerrainTileSource
         OsmMapLayerType.GEOAPIFY_BRIGHT -> if (geoapifyApiKey.isNotBlank()) geoapifyTileSource else TileSourceFactory.MAPNIK
         OsmMapLayerType.OPEN_STREET_MAP -> TileSourceFactory.MAPNIK
+        OsmMapLayerType.SATELLITE -> esriSatelliteTileSource
+        OsmMapLayerType.TERRAIN -> openTopoTileSource
     }
 
     // Configuración ligera de osmdroid sin caché persistente acumulada en disco
@@ -740,75 +710,20 @@ fun MapTabScreen(
                         onDismissRequest = { showLayerMenu = false },
                         modifier = Modifier.background(Color.White)
                     ) {
-                        val layerStandard = when (currentLang) {
-                            AppLanguage.ES -> "Google Maps (Estándar)"
-                            AppLanguage.EN -> "Google Maps (Roadmap)"
-                            AppLanguage.FR -> "Google Maps (Standard)"
-                            AppLanguage.IT -> "Google Maps (Standard)"
-                            AppLanguage.ZH -> "Google 地图（标准）"
-                            AppLanguage.NL -> "Google Maps (Standaard)"
-                            AppLanguage.DE -> "Google Maps (Standard)"
-                            AppLanguage.PL -> "Google Maps (Standardowa)"
-                            AppLanguage.PT -> "Google Maps (Padrão)"
-                        }
-                        DropdownMenuItem(
-                            text = { Text(layerStandard) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.GOOGLE_ROADMAP
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.GOOGLE_ROADMAP) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
+                        if (geoapifyApiKey.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Geoapify") },
+                                onClick = {
+                                    currentLayerType = OsmMapLayerType.GEOAPIFY_BRIGHT
+                                    showLayerMenu = false
+                                },
+                                leadingIcon = {
+                                    if (currentLayerType == OsmMapLayerType.GEOAPIFY_BRIGHT) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
+                                    }
                                 }
-                            }
-                        )
-                        val layerSatellite = when (currentLang) {
-                            AppLanguage.ES -> "Satélite (Híbrido)"
-                            AppLanguage.EN -> "Satellite (Hybrid)"
-                            AppLanguage.FR -> "Satellite (Hybride)"
-                            AppLanguage.IT -> "Satellite (Ibrido)"
-                            AppLanguage.ZH -> "卫星图（混合）"
-                            AppLanguage.NL -> "Satelliet (Hybride)"
-                            AppLanguage.DE -> "Satellit (Hybrid)"
-                            AppLanguage.PL -> "Satelita (Hybryda)"
-                            AppLanguage.PT -> "Satélite (Híbrido)"
+                            )
                         }
-                        DropdownMenuItem(
-                            text = { Text(layerSatellite) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.GOOGLE_SATELLITE
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.GOOGLE_SATELLITE) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
-                        )
-                        val layerTerrain = when (currentLang) {
-                            AppLanguage.ES -> "Relieve (Terreno)"
-                            AppLanguage.EN -> "Terrain (Relief)"
-                            AppLanguage.FR -> "Relief (Terrain)"
-                            AppLanguage.IT -> "Rilievo (Terreno)"
-                            AppLanguage.ZH -> "地形图"
-                            AppLanguage.NL -> "Terrein (Reliëf)"
-                            AppLanguage.DE -> "Gelände (Relief)"
-                            AppLanguage.PL -> "Teren (Ukształtowanie)"
-                            AppLanguage.PT -> "Relevo (Terreno)"
-                        }
-                        DropdownMenuItem(
-                            text = { Text(layerTerrain) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.GOOGLE_TERRAIN
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.GOOGLE_TERRAIN) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
-                        )
                         val layerOsm = when (currentLang) {
                             AppLanguage.ES -> "OpenStreetMap Oficial"
                             AppLanguage.EN -> "OpenStreetMap"
@@ -832,20 +747,52 @@ fun MapTabScreen(
                                 }
                             }
                         )
-                        if (geoapifyApiKey.isNotBlank()) {
-                            DropdownMenuItem(
-                                text = { Text("Geoapify") },
-                                onClick = {
-                                    currentLayerType = OsmMapLayerType.GEOAPIFY_BRIGHT
-                                    showLayerMenu = false
-                                },
-                                leadingIcon = {
-                                    if (currentLayerType == OsmMapLayerType.GEOAPIFY_BRIGHT) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                    }
-                                }
-                            )
+                        val layerSatellite = when (currentLang) {
+                            AppLanguage.ES -> "Satélite (Esri)"
+                            AppLanguage.EN -> "Satellite (Esri)"
+                            AppLanguage.FR -> "Satellite (Esri)"
+                            AppLanguage.IT -> "Satellite (Esri)"
+                            AppLanguage.ZH -> "卫星图 (Esri)"
+                            AppLanguage.NL -> "Satelliet (Esri)"
+                            AppLanguage.DE -> "Satellit (Esri)"
+                            AppLanguage.PL -> "Satelita (Esri)"
+                            AppLanguage.PT -> "Satélite (Esri)"
                         }
+                        DropdownMenuItem(
+                            text = { Text(layerSatellite) },
+                            onClick = {
+                                currentLayerType = OsmMapLayerType.SATELLITE
+                                showLayerMenu = false
+                            },
+                            leadingIcon = {
+                                if (currentLayerType == OsmMapLayerType.SATELLITE) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
+                                }
+                            }
+                        )
+                        val layerTerrain = when (currentLang) {
+                            AppLanguage.ES -> "Relieve (OpenTopoMap)"
+                            AppLanguage.EN -> "Terrain (OpenTopoMap)"
+                            AppLanguage.FR -> "Relief (OpenTopoMap)"
+                            AppLanguage.IT -> "Rilievo (OpenTopoMap)"
+                            AppLanguage.ZH -> "地形图 (OpenTopoMap)"
+                            AppLanguage.NL -> "Terrein (OpenTopoMap)"
+                            AppLanguage.DE -> "Gelände (OpenTopoMap)"
+                            AppLanguage.PL -> "Teren (OpenTopoMap)"
+                            AppLanguage.PT -> "Relevo (OpenTopoMap)"
+                        }
+                        DropdownMenuItem(
+                            text = { Text(layerTerrain) },
+                            onClick = {
+                                currentLayerType = OsmMapLayerType.TERRAIN
+                                showLayerMenu = false
+                            },
+                            leadingIcon = {
+                                if (currentLayerType == OsmMapLayerType.TERRAIN) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
+                                }
+                            }
+                        )
                     }
                 }
 
