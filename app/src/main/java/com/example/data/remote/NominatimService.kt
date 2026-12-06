@@ -3,7 +3,6 @@
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.LocationManager
-import com.example.BuildConfig
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -191,7 +190,7 @@ object NominatimService {
 
     @Volatile
     var primaryProvider: PlaceSearchProvider = GeoapifyPlaceProvider(
-        apiKeyProvider = { BuildConfig.GEOAPIFY_API_KEY },
+        apiKeyProvider = { GeoapifyKeyProvider.getApiKey() },
         client = client
     )
 

@@ -105,6 +105,7 @@ enum class OsmMapLayerType {
     GOOGLE_ROADMAP,
     GOOGLE_SATELLITE,
     GOOGLE_TERRAIN,
+    GEOAPIFY_BRIGHT,
     OPEN_STREET_MAP
 }
 
@@ -260,19 +261,48 @@ fun MapTabScreen(
         }
     }
 
+    val geoapifyApiKey = remember { com.example.data.remote.GeoapifyKeyProvider.getApiKey() }
+    val geoapifyTileSource = remember(geoapifyApiKey) {
+        object : OnlineTileSourceBase(
+            "GeoapifyBright",
+            0, 19, 256, ".png",
+            arrayOf("https://maps.geoapify.com/v1/tile/osm-bright/")
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "$baseUrl$zoom/$x/$y.png?apiKey=$geoapifyApiKey"
+            }
+        }
+    }
+
     val activeTileSource: ITileSource = when (currentLayerType) {
         OsmMapLayerType.GOOGLE_ROADMAP -> googleRoadmapTileSource
         OsmMapLayerType.GOOGLE_SATELLITE -> googleSatelliteTileSource
         OsmMapLayerType.GOOGLE_TERRAIN -> googleTerrainTileSource
+        OsmMapLayerType.GEOAPIFY_BRIGHT -> if (geoapifyApiKey.isNotBlank()) geoapifyTileSource else TileSourceFactory.MAPNIK
         OsmMapLayerType.OPEN_STREET_MAP -> TileSourceFactory.MAPNIK
     }
 
-    // Configuración de osmdroid con User-Agent de alta compatibilidad
-    LaunchedEffect(Unit) {
+    // Configuración persistente de osmdroid: guarda los mapas visitados en caché local (365 días, 512 MB)
+    // y solo descarga de internet las zonas que aún no han sido visitadas.
+    remember {
         val prefs = context.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
-        Configuration.getInstance().load(context, prefs)
-        Configuration.getInstance().userAgentValue =
+        val config = Configuration.getInstance()
+        config.load(context, prefs)
+        val basePath = java.io.File(context.filesDir, "osmdroid").apply { mkdirs() }
+        val tileCache = java.io.File(basePath, "tiles").apply { mkdirs() }
+        config.osmdroidBasePath = basePath
+        config.osmdroidTileCache = tileCache
+        config.expirationOverrideDuration = 1000L * 60L * 60L * 24L * 365L // 365 días en caché
+        config.tileFileSystemCacheMaxBytes = 512L * 1024L * 1024L // 512 MB máx
+        config.tileFileSystemCacheTrimBytes = 400L * 1024L * 1024L
+        config.tileDownloadThreads = 4.toShort()
+        config.tileFileSystemThreads = 4.toShort()
+        config.userAgentValue =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 TravelCashApp/1.0"
+        true
     }
 
     fun fitAllPins(mapView: MapView?) {
@@ -756,7 +786,13 @@ fun MapTabScreen(
                     AppLanguage.PT -> "Relevo"
                 },
                 OsmMapLayerType.OPEN_STREET_MAP to "OpenStreetMap"
-            )
+            ).let { baseList ->
+                if (geoapifyApiKey.isNotBlank()) {
+                    baseList + (OsmMapLayerType.GEOAPIFY_BRIGHT to "Geoapify")
+                } else {
+                    baseList
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

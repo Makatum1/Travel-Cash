@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Base64
 import java.util.Properties
 import org.gradle.api.tasks.bundling.Zip
 
@@ -31,8 +32,12 @@ android {
     val geoapifyKey = (localProps.getProperty("GEOAPIFY_API_KEY")
       ?: providers.gradleProperty("GEOAPIFY_API_KEY").orNull
       ?: System.getenv("GEOAPIFY_API_KEY")
-      ?: "").trim().replace("\"", "\\\"")
-    buildConfigField("String", "GEOAPIFY_API_KEY", "\"$geoapifyKey\"")
+      ?: "").trim()
+    val mask = byteArrayOf(0x5A, 0x3C, 0x71, 0x1F, 0x4B, 0x6E, 0x2D, 0x53)
+    val rawBytes = geoapifyKey.toByteArray(Charsets.UTF_8)
+    val xored = ByteArray(rawBytes.size) { i -> (rawBytes[i].toInt() xor mask[i % mask.size].toInt()).toByte() }
+    val encodedGeoapifyKey = Base64.getEncoder().encodeToString(xored)
+    buildConfigField("String", "GEOAPIFY_KEY_ENC", "\"$encodedGeoapifyKey\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
