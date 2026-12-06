@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +45,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -626,178 +630,53 @@ fun MapTabScreen(
             }
         }
 
-        // Barra superior del mapa: Contador + Selector de capa + Botón Todos + Centrar + Mi Ubicación
-        Row(
+        // Barra superior del mapa: Contador + Mi Ubicación + Chips de capas (estilo Ultreia)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)
                 .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                onClick = { showAllGeolocatedExpenses() },
-                shape = RoundedCornerShape(12.dp),
-                color = OceanNavy.copy(alpha = 0.92f),
-                shadowElevation = 4.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TravelLocationPinIcon(
-                        tint = Color(0xFF38BDF8),
-                        accentColor = Color(0xFFFBBF24),
-                        size = 18.dp
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    val placesCountLabel = when (currentLang) {
-                        AppLanguage.ES -> "${geoExpenses.size} lugares"
-                        AppLanguage.EN -> "${geoExpenses.size} places"
-                        AppLanguage.FR -> "${geoExpenses.size} lieux"
-                        AppLanguage.IT -> "${geoExpenses.size} luoghi"
-                        AppLanguage.ZH -> "${geoExpenses.size} 处地点"
-                        AppLanguage.NL -> "${geoExpenses.size} plaatsen"
-                        AppLanguage.DE -> "${geoExpenses.size} Orte"
-                        AppLanguage.PL -> "${geoExpenses.size} miejsc"
-                        AppLanguage.PT -> "${geoExpenses.size} locais"
-                    }
-                    Text(
-                        text = placesCountLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                }
-            }
-
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Selector de capas (Google Maps, Satélite, Relieve, Carto, OSM)
-                Box {
-                    val mapLayersLabel = when (currentLang) {
-                        AppLanguage.ES -> "Capas de mapa"
-                        AppLanguage.EN -> "Map layers"
-                        AppLanguage.FR -> "Couches de carte"
-                        AppLanguage.IT -> "Livelli della mappa"
-                        AppLanguage.ZH -> "地图图层"
-                        AppLanguage.NL -> "Kaartlagen"
-                        AppLanguage.DE -> "Kartenebenen"
-                        AppLanguage.PL -> "Warstwy mapy"
-                        AppLanguage.PT -> "Camadas do mapa"
-                    }
-                    SmallFloatingActionButton(
-                        onClick = { showLayerMenu = !showLayerMenu },
-                        containerColor = Color.White,
-                        contentColor = OceanNavy
+                Surface(
+                    onClick = { showAllGeolocatedExpenses() },
+                    shape = RoundedCornerShape(12.dp),
+                    color = OceanNavy.copy(alpha = 0.92f),
+                    shadowElevation = 4.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Layers,
-                            contentDescription = mapLayersLabel
+                        TravelLocationPinIcon(
+                            tint = Color(0xFF38BDF8),
+                            accentColor = Color(0xFFFBBF24),
+                            size = 18.dp
                         )
-                    }
-
-                    DropdownMenu(
-                        expanded = showLayerMenu,
-                        onDismissRequest = { showLayerMenu = false },
-                        modifier = Modifier.background(Color.White)
-                    ) {
-                        val layerStandard = when (currentLang) {
-                            AppLanguage.ES -> "Google Maps (Estándar)"
-                            AppLanguage.EN -> "Google Maps (Roadmap)"
-                            AppLanguage.FR -> "Google Maps (Standard)"
-                            AppLanguage.IT -> "Google Maps (Standard)"
-                            AppLanguage.ZH -> "Google 地图（标准）"
-                            AppLanguage.NL -> "Google Maps (Standaard)"
-                            AppLanguage.DE -> "Google Maps (Standard)"
-                            AppLanguage.PL -> "Google Maps (Standardowa)"
-                            AppLanguage.PT -> "Google Maps (Padrão)"
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val placesCountLabel = when (currentLang) {
+                            AppLanguage.ES -> "${geoExpenses.size} lugares"
+                            AppLanguage.EN -> "${geoExpenses.size} places"
+                            AppLanguage.FR -> "${geoExpenses.size} lieux"
+                            AppLanguage.IT -> "${geoExpenses.size} luoghi"
+                            AppLanguage.ZH -> "${geoExpenses.size} 处地点"
+                            AppLanguage.NL -> "${geoExpenses.size} plaatsen"
+                            AppLanguage.DE -> "${geoExpenses.size} Orte"
+                            AppLanguage.PL -> "${geoExpenses.size} miejsc"
+                            AppLanguage.PT -> "${geoExpenses.size} locais"
                         }
-                        DropdownMenuItem(
-                            text = { Text(layerStandard) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.GOOGLE_ROADMAP
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.GOOGLE_ROADMAP) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
-                        )
-                        val layerSatellite = when (currentLang) {
-                            AppLanguage.ES -> "Satélite (Híbrido)"
-                            AppLanguage.EN -> "Satellite (Hybrid)"
-                            AppLanguage.FR -> "Satellite (Hybride)"
-                            AppLanguage.IT -> "Satellite (Ibrido)"
-                            AppLanguage.ZH -> "卫星图（混合）"
-                            AppLanguage.NL -> "Satelliet (Hybride)"
-                            AppLanguage.DE -> "Satellit (Hybrid)"
-                            AppLanguage.PL -> "Satelita (Hybryda)"
-                            AppLanguage.PT -> "Satélite (Híbrido)"
-                        }
-                        DropdownMenuItem(
-                            text = { Text(layerSatellite) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.GOOGLE_SATELLITE
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.GOOGLE_SATELLITE) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
-                        )
-                        val layerTerrain = when (currentLang) {
-                            AppLanguage.ES -> "Relieve (Terreno)"
-                            AppLanguage.EN -> "Terrain (Relief)"
-                            AppLanguage.FR -> "Relief (Terrain)"
-                            AppLanguage.IT -> "Rilievo (Terreno)"
-                            AppLanguage.ZH -> "地形图"
-                            AppLanguage.NL -> "Terrein (Reliëf)"
-                            AppLanguage.DE -> "Gelände (Relief)"
-                            AppLanguage.PL -> "Teren (Ukształtowanie)"
-                            AppLanguage.PT -> "Relevo (Terreno)"
-                        }
-                        DropdownMenuItem(
-                            text = { Text(layerTerrain) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.GOOGLE_TERRAIN
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.GOOGLE_TERRAIN) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
-                        )
-                        val layerOsm = when (currentLang) {
-                            AppLanguage.ES -> "OpenStreetMap Oficial"
-                            AppLanguage.EN -> "OpenStreetMap"
-                            AppLanguage.FR -> "OpenStreetMap officiel"
-                            AppLanguage.IT -> "OpenStreetMap ufficiale"
-                            AppLanguage.ZH -> "OpenStreetMap 官方"
-                            AppLanguage.NL -> "OpenStreetMap officieel"
-                            AppLanguage.DE -> "OpenStreetMap offiziell"
-                            AppLanguage.PL -> "Oficjalna OpenStreetMap"
-                            AppLanguage.PT -> "OpenStreetMap Oficial"
-                        }
-                        DropdownMenuItem(
-                            text = { Text(layerOsm) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.OPEN_STREET_MAP
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.OPEN_STREET_MAP) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
+                        Text(
+                            text = placesCountLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
                         )
                     }
                 }
-
 
                 // Mi ubicación GPS
                 val centerGpsLabel = when (currentLang) {
@@ -837,6 +716,81 @@ fun MapTabScreen(
                     Icon(
                         imageVector = Icons.Default.MyLocation,
                         contentDescription = centerGpsLabel
+                    )
+                }
+            }
+
+            // Selector horizontal de capas (estilo Ultreia)
+            val layerOptions = listOf(
+                OsmMapLayerType.GOOGLE_ROADMAP to when (currentLang) {
+                    AppLanguage.ES -> "Google Maps"
+                    AppLanguage.EN -> "Google Maps"
+                    AppLanguage.FR -> "Google Maps"
+                    AppLanguage.IT -> "Google Maps"
+                    AppLanguage.ZH -> "Google 地图"
+                    AppLanguage.NL -> "Google Maps"
+                    AppLanguage.DE -> "Google Maps"
+                    AppLanguage.PL -> "Google Maps"
+                    AppLanguage.PT -> "Google Maps"
+                },
+                OsmMapLayerType.GOOGLE_SATELLITE to when (currentLang) {
+                    AppLanguage.ES -> "Satélite Híbrido"
+                    AppLanguage.EN -> "Satellite Hybrid"
+                    AppLanguage.FR -> "Satellite Hybride"
+                    AppLanguage.IT -> "Satellite Ibrido"
+                    AppLanguage.ZH -> "卫星混合"
+                    AppLanguage.NL -> "Satelliet Hybride"
+                    AppLanguage.DE -> "Satellit Hybrid"
+                    AppLanguage.PL -> "Satelita Hybryda"
+                    AppLanguage.PT -> "Satélite Híbrido"
+                },
+                OsmMapLayerType.GOOGLE_TERRAIN to when (currentLang) {
+                    AppLanguage.ES -> "Relieve"
+                    AppLanguage.EN -> "Terrain"
+                    AppLanguage.FR -> "Relief"
+                    AppLanguage.IT -> "Rilievo"
+                    AppLanguage.ZH -> "地形图"
+                    AppLanguage.NL -> "Terrein"
+                    AppLanguage.DE -> "Gelände"
+                    AppLanguage.PL -> "Teren"
+                    AppLanguage.PT -> "Relevo"
+                },
+                OsmMapLayerType.OPEN_STREET_MAP to "OpenStreetMap"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                layerOptions.forEach { (layerType, label) ->
+                    val isSelected = currentLayerType == layerType
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { currentLayerType = layerType },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        leadingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.White.copy(alpha = 0.94f),
+                            labelColor = OceanNavy,
+                            selectedContainerColor = TravelBlue,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = Color.White
+                        )
                     )
                 }
             }
