@@ -31,7 +31,8 @@ data class NominatimPlaceSuggestion(
     val longitude: Double,
     val euclideanDistance: Double?,
     val distanceKm: Double?,
-    val formattedAddress: String = ""
+    val formattedAddress: String = "",
+    val isLocalityOrCity: Boolean = false
 ) {
     /**
      * Devuelve la dirección formateada limpia (sin el nombre del lugar).
@@ -261,10 +262,10 @@ object NominatimService {
             )
         }.getOrDefault(emptyList())
 
-        val combined = if (primaryResults.isNotEmpty()) {
+        val combined = if (primaryResults.size >= 5) {
             primaryResults
         } else {
-            runCatching {
+            val fallbackResults = runCatching {
                 fallbackProvider.searchPlaces(
                     query = cleanQuery,
                     userLat = userLat,
@@ -274,13 +275,16 @@ object NominatimService {
                     context = context
                 )
             }.getOrDefault(emptyList())
+            val merged = mutableListOf<NominatimPlaceSuggestion>()
+            val seen = mutableSetOf<String>()
+            for (item in (primaryResults + fallbackResults)) {
+                val key = String.format(java.util.Locale.US, "%.3f,%.3f", item.latitude, item.longitude)
+                if (seen.add(key)) merged.add(item)
+            }
+            merged
         }
 
-        val sorted = if (userLat != null && userLon != null) {
-            combined.sortedBy { it.euclideanDistance ?: Double.MAX_VALUE }
-        } else {
-            combined
-        }
+        val sorted = rankSuggestions(combined, cleanQuery, userLat, userLon)
 
         if (sorted.isNotEmpty()) {
             synchronized(searchCache) {
@@ -472,6 +476,9 @@ object NominatimService {
                                 haversineKm(userLat, userLon, lat, lon)
                             } else null
 
+                            val osmAddrType = obj.optString("addresstype", obj.optString("type", "")).trim().lowercase(java.util.Locale.ROOT)
+                            val isLocality = osmAddrType in setOf("city", "town", "village", "municipality", "administrative", "county", "state", "country")
+
                             list.add(
                                 NominatimPlaceSuggestion(
                                     displayName = displayName,
@@ -482,7 +489,8 @@ object NominatimService {
                                     longitude = lon,
                                     euclideanDistance = euclid,
                                     distanceKm = distKm,
-                                    formattedAddress = addressOnly
+                                    formattedAddress = addressOnly,
+                                    isLocalityOrCity = isLocality
                                 )
                             )
                         }
@@ -497,6 +505,45 @@ object NominatimService {
         } else {
             list
         }
+    }
+
+    private fun normalizeSearchText(raw: String): String {
+        val decomposed = java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(java.util.Locale.ROOT)
+    }
+
+    /**
+     * Ordena sugerencias priorizando coincidencias exactas de ciudad/lugar/POI sobre calles locales,
+     * y desempatando por cercanía GPS dentro del mismo nivel de relevancia.
+     */
+    internal fun rankSuggestions(
+        items: List<NominatimPlaceSuggestion>,
+        query: String,
+        userLat: Double?,
+        userLon: Double?
+    ): List<NominatimPlaceSuggestion> {
+        val normQuery = normalizeSearchText(query)
+        fun relevanceTier(item: NominatimPlaceSuggestion): Int {
+            val normName = normalizeSearchText(item.shortPlaceName)
+            val normCity = normalizeSearchText(item.cityOrTown)
+            val isExactCity = item.isLocalityOrCity && (normName == normQuery || normCity == normQuery)
+            val isExactName = normName == normQuery
+            val isPrefixCity = item.isLocalityOrCity && (normName.startsWith(normQuery) || normCity.startsWith(normQuery))
+            val isPrefixName = normName.startsWith(normQuery)
+            return when {
+                isExactCity -> 0
+                isExactName -> 1
+                isPrefixCity -> 2
+                isPrefixName -> 3
+                item.isLocalityOrCity -> 4
+                else -> 5
+            }
+        }
+        return items.sortedWith(
+            compareBy<NominatimPlaceSuggestion> { relevanceTier(it) }
+                .thenBy { if (userLat != null && userLon != null) (it.euclideanDistance ?: Double.MAX_VALUE) else 0.0 }
+        )
     }
 
     internal fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

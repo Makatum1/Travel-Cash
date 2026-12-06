@@ -2,6 +2,8 @@ package com.example.data.remote
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -56,28 +58,74 @@ class GeoapifyPlaceProvider(
         if (apiKey.isEmpty() || cleanQuery.length < 2) return@withContext emptyList()
 
         try {
-            val urlBuilder = "$baseUrl/autocomplete".toHttpUrlOrNull()
-                ?.newBuilder()
-                ?.addQueryParameter("text", cleanQuery)
-                ?.addQueryParameter("lang", language.ifBlank { "es" })
-                ?.addQueryParameter("limit", limit.coerceIn(1, 20).toString())
-                ?.addQueryParameter("format", "json")
-                ?.addQueryParameter("apiKey", apiKey)
-                ?: return@withContext emptyList()
+            val lang = language.ifBlank { "es" }
+            val maxResults = limit.coerceIn(1, 20)
 
-            if (userLat != null && userLon != null) {
-                urlBuilder.addQueryParameter("bias", String.format(Locale.US, "proximity:%.6f,%.6f", userLon, userLat))
+            // Consultar en paralelo:
+            // 1) Autocomplete con sesgo por cercanía (ideal para calles, comercios y POIs cercanos)
+            // 2) Search global sin sesgo de proximidad (ideal para ciudades, pueblos y destinos lejanos como "Ponferrada")
+            val (globalResults, localResults) = coroutineScope {
+                val globalDeferred = async {
+                    val searchUrl = "$baseUrl/search".toHttpUrlOrNull()
+                        ?.newBuilder()
+                        ?.addQueryParameter("text", cleanQuery)
+                        ?.addQueryParameter("lang", lang)
+                        ?.addQueryParameter("limit", maxResults.coerceAtMost(10).toString())
+                        ?.addQueryParameter("format", "json")
+                        ?.addQueryParameter("apiKey", apiKey)
+                        ?.build()
+                    if (searchUrl != null) {
+                        executeGeoapifyCall(searchUrl.toString(), cleanQuery, userLat, userLon)
+                    } else emptyList()
+                }
+                val localDeferred = async {
+                    val autoBuilder = "$baseUrl/autocomplete".toHttpUrlOrNull()
+                        ?.newBuilder()
+                        ?.addQueryParameter("text", cleanQuery)
+                        ?.addQueryParameter("lang", lang)
+                        ?.addQueryParameter("limit", maxResults.toString())
+                        ?.addQueryParameter("format", "json")
+                        ?.addQueryParameter("apiKey", apiKey)
+                    if (autoBuilder != null) {
+                        if (userLat != null && userLon != null) {
+                            autoBuilder.addQueryParameter("bias", String.format(Locale.US, "proximity:%.6f,%.6f", userLon, userLat))
+                        }
+                        executeGeoapifyCall(autoBuilder.build().toString(), cleanQuery, userLat, userLon)
+                    } else emptyList()
+                }
+                globalDeferred.await() to localDeferred.await()
             }
 
+            val merged = mutableListOf<NominatimPlaceSuggestion>()
+            val seenCoords = mutableSetOf<String>()
+            for (item in (globalResults + localResults)) {
+                val key = String.format(Locale.US, "%.3f,%.3f", item.latitude, item.longitude)
+                if (seenCoords.add(key)) {
+                    merged.add(item)
+                }
+            }
+            merged
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun executeGeoapifyCall(
+        url: String,
+        cleanQuery: String,
+        userLat: Double?,
+        userLon: Double?
+    ): List<NominatimPlaceSuggestion> {
+        return try {
             val request = Request.Builder()
-                .url(urlBuilder.build())
+                .url(url)
                 .header("Accept", "application/json")
                 .get()
                 .build()
 
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
-                val body = response.body?.string() ?: return@withContext emptyList()
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string() ?: return emptyList()
                 parseGeoapifyResults(body, cleanQuery, userLat, userLon)
             }
         } catch (_: Exception) {
@@ -159,6 +207,8 @@ class GeoapifyPlaceProvider(
                 ?: obj.optString("county").takeIf { it.isNotBlank() }
                 ?: "").trim()
             val country = obj.optString("country", "").trim()
+            val resultType = obj.optString("result_type", "").trim().lowercase(Locale.ROOT)
+            val isLocality = resultType in setOf("city", "town", "village", "municipality", "county", "state", "country")
 
             val fullAddress = formatted.ifBlank {
                 listOf(line1, obj.optString("address_line2", "").trim())
@@ -167,14 +217,20 @@ class GeoapifyPlaceProvider(
             }
             val firstSegment = line1.ifBlank { fullAddress.substringBefore(",").trim() }
 
-            val placeTitle = NominatimService.extractPlaceTitle(
-                rawName = rawName,
-                firstSegment = firstSegment,
-                fullAddress = fullAddress,
-                query = cleanQuery,
-                street = streetWithNumber,
-                city = city
-            )
+            val placeTitle = if (isLocality && city.isNotBlank() && rawName.isBlank()) {
+                city
+            } else if (isLocality && rawName.isNotBlank()) {
+                rawName
+            } else {
+                NominatimService.extractPlaceTitle(
+                    rawName = rawName,
+                    firstSegment = firstSegment,
+                    fullAddress = fullAddress,
+                    query = cleanQuery,
+                    street = streetWithNumber,
+                    city = city
+                )
+            }
             val addressOnly = NominatimService.extractFormattedAddress(fullAddress, placeTitle, fullAddress)
 
             val euclid = if (userLat != null && userLon != null) {
@@ -194,7 +250,8 @@ class GeoapifyPlaceProvider(
                     longitude = lon,
                     euclideanDistance = euclid,
                     distanceKm = distKm,
-                    formattedAddress = addressOnly
+                    formattedAddress = addressOnly,
+                    isLocalityOrCity = isLocality
                 )
             )
         }

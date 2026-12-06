@@ -136,4 +136,55 @@ class GeoapifyPlaceProviderTest {
             NominatimService.clearSearchCache()
         }
     }
+
+    @Test
+    fun `city match ranks above nearby street with same name`() {
+        val provider = GeoapifyPlaceProvider(
+            apiKeyProvider = { "dummy-test-key" },
+            client = OkHttpClient()
+        )
+        val sampleJson = """
+            {
+              "results": [
+                {
+                  "name": "Calle de Ponferrada",
+                  "result_type": "street",
+                  "formatted": "Calle de Ponferrada, 28029 Madrid, España",
+                  "address_line1": "Calle de Ponferrada",
+                  "address_line2": "28029 Madrid, España",
+                  "street": "Calle de Ponferrada",
+                  "city": "Madrid",
+                  "country": "España",
+                  "lat": 40.4780,
+                  "lon": -3.7110
+                },
+                {
+                  "name": "Ponferrada",
+                  "result_type": "city",
+                  "formatted": "Ponferrada, León, Castilla y León, España",
+                  "address_line1": "Ponferrada",
+                  "address_line2": "León, Castilla y León, España",
+                  "city": "Ponferrada",
+                  "country": "España",
+                  "lat": 42.5466,
+                  "lon": -6.5962
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = provider.parseGeoapifyResults(
+            jsonBody = sampleJson,
+            cleanQuery = "ponferrada",
+            userLat = 40.4750,
+            userLon = -3.7100
+        )
+        val ranked = NominatimService.rankSuggestions(parsed, "ponferrada", 40.4750, -3.7100)
+
+        assertEquals(2, ranked.size)
+        assertEquals("Ponferrada", ranked[0].shortPlaceName)
+        assertTrue(ranked[0].isLocalityOrCity)
+        assertTrue(ranked[1].displayName.contains("Calle de Ponferrada"))
+        assertTrue(!ranked[1].isLocalityOrCity)
+    }
 }
