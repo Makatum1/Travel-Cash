@@ -285,21 +285,22 @@ fun MapTabScreen(
         OsmMapLayerType.OPEN_STREET_MAP -> TileSourceFactory.MAPNIK
     }
 
-    // Configuración persistente de osmdroid: guarda los mapas visitados en caché local (365 días, 512 MB)
-    // y solo descarga de internet las zonas que aún no han sido visitadas.
+    // Configuración ligera de osmdroid sin caché persistente acumulada en disco
     remember {
         val prefs = context.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
         val config = Configuration.getInstance()
         config.load(context, prefs)
-        val basePath = java.io.File(context.filesDir, "osmdroid").apply { mkdirs() }
-        val tileCache = java.io.File(basePath, "tiles").apply { mkdirs() }
-        config.osmdroidBasePath = basePath
-        config.osmdroidTileCache = tileCache
-        config.expirationOverrideDuration = 1000L * 60L * 60L * 24L * 365L // 365 días en caché
-        config.tileFileSystemCacheMaxBytes = 512L * 1024L * 1024L // 512 MB máx
-        config.tileFileSystemCacheTrimBytes = 400L * 1024L * 1024L
-        config.tileDownloadThreads = 4.toShort()
-        config.tileFileSystemThreads = 4.toShort()
+        val oldPersistentDir = java.io.File(context.filesDir, "osmdroid")
+        if (oldPersistentDir.exists()) {
+            runCatching { oldPersistentDir.deleteRecursively() }
+        }
+        val tempBase = java.io.File(context.cacheDir, "osmdroid").apply { mkdirs() }
+        val tempTiles = java.io.File(tempBase, "tiles").apply { mkdirs() }
+        config.osmdroidBasePath = tempBase
+        config.osmdroidTileCache = tempTiles
+        config.expirationOverrideDuration = null
+        config.tileFileSystemCacheMaxBytes = 16L * 1024L * 1024L
+        config.tileFileSystemCacheTrimBytes = 8L * 1024L * 1024L
         config.userAgentValue =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 TravelCashApp/1.0"
         true
