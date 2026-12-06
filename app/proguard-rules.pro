@@ -18,4 +18,29 @@
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Reglas ProGuard / R8 para Travel-Cash
+
+# Mantener entidades y modelos de Room/JSON
+-keep class com.example.data.model.** { *; }
+-keep class com.example.data.local.** { *; }
+-keep class com.example.domain.** { *; }
+
+# Google Play Services / Auth / Location
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.android.gms.**
+
+# osmdroid
+-keep class org.osmdroid.** { *; }
+-dontwarn org.osmdroid.**
+
+# OkHttp / Retrofit / Moshi
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn retrofit2.**
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class * {
+    @com.squareup.moshi.Json *;
+}
+
+# Coroutines
+-dontwarn kotlinx.coroutines.**
