@@ -101,7 +101,6 @@ enum class OsmMapLayerType {
     GOOGLE_ROADMAP,
     GOOGLE_SATELLITE,
     GOOGLE_TERRAIN,
-    CARTO_VOYAGER,
     OPEN_STREET_MAP
 }
 
@@ -257,31 +256,10 @@ fun MapTabScreen(
         }
     }
 
-    val cartoVoyagerTileSource = remember {
-        object : OnlineTileSourceBase(
-            "CartoVoyager",
-            0, 19, 256, ".png",
-            arrayOf(
-                "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
-            )
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                val zoom = MapTileIndex.getZoom(pMapTileIndex)
-                val x = MapTileIndex.getX(pMapTileIndex)
-                val y = MapTileIndex.getY(pMapTileIndex)
-                return "$baseUrl$zoom/$x/$y.png"
-            }
-        }
-    }
-
     val activeTileSource: ITileSource = when (currentLayerType) {
         OsmMapLayerType.GOOGLE_ROADMAP -> googleRoadmapTileSource
         OsmMapLayerType.GOOGLE_SATELLITE -> googleSatelliteTileSource
         OsmMapLayerType.GOOGLE_TERRAIN -> googleTerrainTileSource
-        OsmMapLayerType.CARTO_VOYAGER -> cartoVoyagerTileSource
         OsmMapLayerType.OPEN_STREET_MAP -> TileSourceFactory.MAPNIK
     }
 
@@ -400,6 +378,7 @@ fun MapTabScreen(
                 MapView(ctx).apply {
                     setTileSource(activeTileSource)
                     setMultiTouchControls(true)
+                    zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
                     isTilesScaledToDpi = true
                     controller.setZoom(12.0)
                     mapViewRef = this
@@ -793,29 +772,6 @@ fun MapTabScreen(
                                 }
                             }
                         )
-                        val layerCarto = when (currentLang) {
-                            AppLanguage.ES -> "Carto Voyager (Limpio)"
-                            AppLanguage.EN -> "Carto Voyager"
-                            AppLanguage.FR -> "Carto Voyager (Épuré)"
-                            AppLanguage.IT -> "Carto Voyager (Pulito)"
-                            AppLanguage.ZH -> "Carto Voyager（简洁）"
-                            AppLanguage.NL -> "Carto Voyager (Schoon)"
-                            AppLanguage.DE -> "Carto Voyager (Schlicht)"
-                            AppLanguage.PL -> "Carto Voyager (Czysty)"
-                            AppLanguage.PT -> "Carto Voyager (Limpo)"
-                        }
-                        DropdownMenuItem(
-                            text = { Text(layerCarto) },
-                            onClick = {
-                                currentLayerType = OsmMapLayerType.CARTO_VOYAGER
-                                showLayerMenu = false
-                            },
-                            leadingIcon = {
-                                if (currentLayerType == OsmMapLayerType.CARTO_VOYAGER) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = TravelBlue)
-                                }
-                            }
-                        )
                         val layerOsm = when (currentLang) {
                             AppLanguage.ES -> "OpenStreetMap Oficial"
                             AppLanguage.EN -> "OpenStreetMap"
@@ -883,6 +839,38 @@ fun MapTabScreen(
                         contentDescription = centerGpsLabel
                     )
                 }
+            }
+        }
+
+        // Controles de zoom (+ / -) a la derecha para que no queden tapados por los botones de gastos
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            SmallFloatingActionButton(
+                onClick = { mapViewRef?.controller?.zoomIn() },
+                containerColor = Color.White,
+                contentColor = OceanNavy
+            ) {
+                Text(
+                    text = "+",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            SmallFloatingActionButton(
+                onClick = { mapViewRef?.controller?.zoomOut() },
+                containerColor = Color.White,
+                contentColor = OceanNavy
+            ) {
+                Text(
+                    text = "−",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
 
