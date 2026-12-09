@@ -237,7 +237,7 @@ fun MapTabScreen(
 
     val geoapifyTileSource = remember(geoapifyApiKey) {
         object : OnlineTileSourceBase(
-            "GeoapifyBright",
+            "GeoapifyBright2x",
             0, 19, 256, ".png",
             arrayOf("https://maps.geoapify.com/v1/tile/osm-bright/")
         ) {
@@ -245,7 +245,7 @@ fun MapTabScreen(
                 val zoom = MapTileIndex.getZoom(pMapTileIndex)
                 val x = MapTileIndex.getX(pMapTileIndex)
                 val y = MapTileIndex.getY(pMapTileIndex)
-                return "$baseUrl$zoom/$x/$y.png?apiKey=$geoapifyApiKey"
+                return "$baseUrl$zoom/$x/$y@2x.png?apiKey=$geoapifyApiKey"
             }
         }
     }
@@ -273,6 +273,8 @@ fun MapTabScreen(
         config.expirationOverrideDuration = null
         config.tileFileSystemCacheMaxBytes = 16L * 1024L * 1024L
         config.tileFileSystemCacheTrimBytes = 8L * 1024L * 1024L
+        config.tileDownloadThreads = 4.toShort()
+        config.tileFileSystemThreads = 4.toShort()
         config.userAgentValue =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 TravelCashApp/1.0"
         true
